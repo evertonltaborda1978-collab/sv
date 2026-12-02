@@ -4290,19 +4290,19 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
 
           {/* ── Sub-header — escondido atrás do "•••" ── */}
           {showMoreMenu && (
-          <div className="flex items-center justify-end gap-2 px-3 py-1 text-[13px] shrink-0 overflow-x-auto no-scrollbar" style={{ color: theme.textMuted, transition: "color 0.3s ease" }}>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-3 py-1.5 text-[13px] shrink-0" style={{ color: theme.textMuted, transition: "color 0.3s ease" }}>
             {isListening && (
-              <span className="font-semibold text-red-500 animate-pulse whitespace-nowrap shrink-0">
+              <span className="font-semibold text-red-500 animate-pulse whitespace-nowrap shrink-0 w-full text-center">
                 🎤 {activeFieldRef.current === "title" ? "Ditando no título" : "Ditando no conteúdo"}
               </span>
             )}
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {[14, 16, 20, 24, 30].map((size, i) => (
                 <button
                   key={size}
                   onClick={() => changeEditorFontSize(size)}
                   style={{
-                    width: 30, height: 30,
+                    width: 34, height: 34,
                     borderRadius: 8,
                     background: editorFontSize === size ? theme.borderAccent : "transparent",
                     border: `0.5px solid ${editorFontSize === size ? theme.borderAccent : theme.lines}`,
@@ -4318,13 +4318,15 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 </button>
               ))}
 
-              <div aria-hidden style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0, margin: "0 4px" }} />
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
 
               <button
                 onClick={toggleHighContrast}
                 title="Alto contraste"
                 style={{
-                  width: 30, height: 30, borderRadius: 8, marginLeft: 4, flexShrink: 0,
+                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
                   background: highContrast ? theme.borderAccent : "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: highContrast ? (isDark ? "#1A1A2E" : "#fff") : theme.textMuted,
@@ -4338,7 +4340,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 onClick={toggleReadAloud}
                 title="Ouvir a nota em voz alta"
                 style={{
-                  width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
                   background: isSpeaking ? theme.borderAccent : "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: isSpeaking ? (isDark ? "#1A1A2E" : "#fff") : theme.textMuted,
@@ -4352,7 +4354,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 onClick={() => setReadingMode(true)}
                 title="Modo de leitura simplificado"
                 style={{
-                  width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
                   background: "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: theme.textMuted,
@@ -4369,7 +4371,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   onClick={cycleSelMenuPos}
                   title="Onde aparece o menu de copiar e recortar"
                   style={{
-                    height: 30, borderRadius: 8, marginLeft: 4, padding: "0 8px", flexShrink: 0,
+                    height: 34, borderRadius: 8, padding: "0 8px", flexShrink: 0,
                     background: "transparent",
                     border: `0.5px solid ${theme.lines}`,
                     color: theme.textMuted,
@@ -4383,7 +4385,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 onClick={toggleAutoHideTop}
                 title="Esconder o painel de cima ao rolar a nota"
                 style={{
-                  height: 30, borderRadius: 8, marginLeft: 4, padding: "0 8px", flexShrink: 0,
+                  height: 34, borderRadius: 8, padding: "0 8px", flexShrink: 0,
                   background: "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: theme.textMuted,
