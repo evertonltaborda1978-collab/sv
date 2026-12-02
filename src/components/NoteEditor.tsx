@@ -843,10 +843,10 @@ function ImageAnnotator({
     return () => { clearTimeout(t); window.removeEventListener("resize", measure); };
   }, [ready, zoom, canvasSize, tool, wrapBox.w, wrapBox.h]);
 
-  // ao escolher "Cortar", começa com um retângulo um pouco menor que a foto
+  // ao escolher "Cortar", começa com a foto INTEIRA selecionada; é só puxar as bordas para tirar o que não quer
   useEffect(() => {
     if (tool !== "crop") { setCropRect(null); return; }
-    setCropRect((r) => r ?? { x: canvasSize.w * 0.06, y: canvasSize.h * 0.06, w: canvasSize.w * 0.88, h: canvasSize.h * 0.88 });
+    setCropRect((r) => r ?? { x: 0, y: 0, w: canvasSize.w, h: canvasSize.h });
   }, [tool, canvasSize.w, canvasSize.h, ready]);
 
   function startCropDrag(e: React.PointerEvent, mode: string) {
