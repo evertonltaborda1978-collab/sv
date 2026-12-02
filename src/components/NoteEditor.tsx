@@ -4254,8 +4254,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 </button>
               )}
 
-              {/* Compartilhar — sempre visível */}
-              {editingNote && (
+              {/* Compartilhar — ao editar fica aqui; no modo visualização ele fica no rodapé, ao lado da lua */}
+              {editingNote && !readOnly && (
                 <button
                   onClick={() => setShowShareModal(true)}
                   className="p-2 rounded-lg hover:bg-black/10 transition-all shrink-0 flex items-center justify-center"
@@ -5720,7 +5720,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               style={{
                 background: theme.toolbarBg,
                 borderTop: `1px solid ${theme.lines}`,
-                paddingBottom: "calc(4px + env(safe-area-inset-bottom))",
+                paddingBottom: "calc(14px + env(safe-area-inset-bottom))",
               }}
             >
               {/* Linha de cima: Leitura Limpa à esquerda, modo escuro (lua/sol) no meio, Ouvir à direita */}
@@ -5735,7 +5735,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   📖 Leitura Limpa
                 </button>
                 </div>
-                <div style={{ justifySelf: "center" }}>
+                <div style={{ justifySelf: "center", display: "flex", alignItems: "center", gap: 8 }}>
                   <button
                     onClick={() => setSelectedColor(selectedColor === "bg-gray-800" ? lastLightColorRef.current : "bg-gray-800")}
                     title={selectedColor === "bg-gray-800" ? "Modo claro" : "Modo escuro"}
@@ -5754,6 +5754,22 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
                     )}
                   </button>
+                  {editingNote && (
+                    <button
+                      onClick={() => setShowShareModal(true)}
+                      title="Compartilhar nota"
+                      aria-label="Compartilhar nota (rodape)"
+                      className="flex items-center justify-center rounded-full transition-all active:scale-95"
+                      style={{
+                        width: 36, height: 36,
+                        background: selectedColor === "bg-gray-800" ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.08)",
+                        border: `1px solid ${theme.lines}`,
+                        color: textColor,
+                      }}
+                    >
+                      <Share2 size={18} />
+                    </button>
+                  )}
                 </div>
                 <div style={{ justifySelf: "end" }}>
                 <button
