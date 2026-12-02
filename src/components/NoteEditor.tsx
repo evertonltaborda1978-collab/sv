@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, Com
 import { createPortal } from "react-dom";
 import { Note } from "@/hooks/useNotes";
 import { takeNativePhoto, isNative } from "@/lib/native";
-import { shareOrSaveImage, shareText } from "@/lib/nativeShare";
+import { shareOrSaveImage, shareText, shareTextWithImages } from "@/lib/nativeShare";
 import { enterImmersive, exitImmersive, setSelectionMenuHidden, readClipboardText } from "@/lib/uiTools";
 import {
   Camera,
@@ -1999,6 +1999,18 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   const changeEditorFontSize = (size: number) => {
     setEditorFontSize(size);
     localStorage.setItem("editor_font_size", String(size));
+  };
+
+  // Compartilhar a nota COM as fotos: abre o menu de compartilhar do aparelho com o
+  // texto e todas as fotos da nota (WhatsApp/E-mail por link só levam texto).
+  const compartilharComFotos = async (text: string) => {
+    setShowShareModal(false);
+    const r = await shareTextWithImages(title || "Nota", text, noteImages);
+    if (r === "copied") {
+      toast({ title: "✅ Texto copiado", description: "Não consegui abrir o compartilhar com fotos, então o texto foi copiado." });
+    } else if (r === "failed") {
+      toast({ title: "Não foi possível compartilhar", variant: "destructive" });
+    }
   };
 
   // Snapshot of content when entering edit mode (for cancel)
@@ -5860,10 +5872,21 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               <h3 className="text-base font-bold text-center mb-4" style={{ color: "#1A1A2E" }}>
                 Compartilhar nota
               </h3>
+              {noteImages.length > 0 && (
+                <p className="text-sm text-center" style={{ color: "#6B7280", marginTop: -8 }}>
+                  Vai com {noteImages.length} {noteImages.length === 1 ? "foto" : "fotos"}: escolha o app no menu que abrir.
+                </p>
+              )}
 
               {/* WhatsApp */}
               <button
                 onClick={() => {
+                  if (noteImages.length > 0) {
+                    compartilharComFotos(`${title}
+
+${blocksToPlainText(blocks)}`.trim());
+                    return;
+                  }
                   const text = encodeURIComponent(`${title}
 
 ${blocksToPlainText(blocks)}`.trim());
@@ -5878,13 +5901,19 @@ ${blocksToPlainText(blocks)}`.trim());
                 </div>
                 <div className="text-left">
                   <div className="text-sm font-semibold" style={{ color: "#1A1A2E" }}>WhatsApp</div>
-                  <div className="text-sm" style={{ color: "#9E9E9E" }}>Enviar via WhatsApp</div>
+                  <div className="text-sm" style={{ color: "#9E9E9E" }}>{noteImages.length > 0 ? `Texto e ${noteImages.length} ${noteImages.length === 1 ? "foto" : "fotos"}` : "Enviar via WhatsApp"}</div>
                 </div>
               </button>
 
               {/* Email */}
               <button
                 onClick={() => {
+                  if (noteImages.length > 0) {
+                    compartilharComFotos(`${title}
+
+${blocksToPlainText(blocks)}`.trim());
+                    return;
+                  }
                   const subject = encodeURIComponent(title || "Nota");
                   const body = encodeURIComponent(`${title}
 
@@ -5900,7 +5929,7 @@ ${blocksToPlainText(blocks)}`.trim());
                 </div>
                 <div className="text-left">
                   <div className="text-sm font-semibold" style={{ color: "#1A1A2E" }}>E-mail</div>
-                  <div className="text-sm" style={{ color: "#9E9E9E" }}>Enviar por e-mail</div>
+                  <div className="text-sm" style={{ color: "#9E9E9E" }}>{noteImages.length > 0 ? `Texto e ${noteImages.length} ${noteImages.length === 1 ? "foto" : "fotos"} em anexo` : "Enviar por e-mail"}</div>
                 </div>
               </button>
 
@@ -5938,6 +5967,7 @@ ${blocksToPlainText(blocks)}`.trim();
                   const text = `${title}
 
 ${blocksToPlainText(blocks)}`.trim();
+                  if (noteImages.length > 0) { await compartilharComFotos(text); return; }
                   const result = await shareText(title || "Nota", text);
                   if (result === "copied") {
                     toast({ title: "✅ Copiado!", description: "Nota copiada para a área de transferência." });

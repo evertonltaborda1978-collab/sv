@@ -59,6 +59,78 @@ export async function shareText(title: string, text: string): Promise<"shared" |
   }
 }
 
+// Converte uma foto da nota (data:image/...;base64,... ou um link) em base64 puro.
+async function urlToBase64(url: string): Promise<string> {
+  if (url.startsWith("data:")) return url.split(",")[1] || "";
+  const blob = await (await fetch(url)).blob();
+  return await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+// Compartilha o TEXTO da nota junto com as FOTOS dela, de uma vez só, pelo menu
+// de compartilhar do aparelho (de lá a pessoa escolhe WhatsApp, Gmail, etc.).
+// Sem fotos, funciona igual ao compartilhar texto de sempre.
+// Observação: cada app decide o que faz com o texto quando recebe várias fotos
+// (o Gmail leva texto e fotos; o WhatsApp pode levar só as fotos).
+export async function shareTextWithImages(title: string, text: string, imageUrls: string[]): Promise<"shared" | "copied" | "failed"> {
+  if (!imageUrls || imageUrls.length === 0) return shareText(title, text);
+  const stamp = Date.now();
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      // O compartilhar nativo de arquivo precisa de arquivos de verdade no
+      // aparelho: grava cada foto num arquivo temporário e manda os caminhos.
+      const uris: string[] = [];
+      for (let i = 0; i < imageUrls.length; i++) {
+        const data = await urlToBase64(imageUrls[i]);
+        if (!data) continue;
+        const written = await Filesystem.writeFile({
+          path: `foto-nota-${stamp}-${i + 1}.jpg`,
+          data,
+          directory: Directory.Cache,
+        });
+        uris.push(written.uri);
+      }
+      if (uris.length === 0) return shareText(title, text);
+      await withTimeout(Share.share({ title, text, files: uris, dialogTitle: title }), 6000);
+      return "shared";
+    } catch (err: any) {
+      // A pessoa fechou o menu de propósito — não é erro.
+      if (err?.message?.toLowerCase?.().includes("cancel")) return "shared";
+      // Qualquer outro problema: cai pro copiar o texto, abaixo.
+    }
+  } else {
+    try {
+      const files: File[] = [];
+      for (let i = 0; i < imageUrls.length; i++) {
+        const blob = await (await fetch(imageUrls[i])).blob();
+        const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg");
+        files.push(new File([blob], `foto-nota-${i + 1}.${ext}`, { type: blob.type || "image/jpeg" }));
+      }
+      const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
+      if (nav.share && nav.canShare && nav.canShare({ files })) {
+        await withTimeout(nav.share({ title, text, files }), 6000);
+        return "shared";
+      }
+      // Este navegador não manda fotos: manda ao menos o texto.
+      return shareText(title, text);
+    } catch (err: any) {
+      if (err?.name === "AbortError") return "shared";
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(text);
+    return "copied";
+  } catch {
+    return "failed";
+  }
+}
+
 // Compartilha (ou baixa) uma foto de uma nota. `dataUrl` é o formato
 // "data:image/jpeg;base64,...." que o app já usa pras fotos das notas.
 export async function shareOrSaveImage(dataUrl: string, filename = "foto-nota.jpg"): Promise<"shared" | "saved" | "failed"> {
