@@ -26,6 +26,7 @@ import {
   Share2,
   Table2,
   Plus,
+  Paperclip,
   ArrowUpRight,
   Minus,
   Circle,
@@ -113,7 +114,7 @@ export interface ContentBlock {
 }
 
 // Cores disponíveis pra formatação de texto
-export const TEXT_COLORS = ["#1A1A2E", "#E53935", "#2D9E7F", "#1E88E5", "#F9A825", "#8E24AA", "#546E7A"];
+export const TEXT_COLORS = ["#1A1A2E", "#E53935", "#2D9E7F", "#1E88E5", "#F9A825", "#8E24AA", "#546E7A", "#D81B60", "#EF6C00", "#43A047", "#00ACC1", "#6D4C41"];
 
 // No modo noturno, as cores escuras do texto (vermelho, verde, azul, roxo, cinza) ficam apagadas
 // no fundo escuro. Aqui cada uma ganha uma versão mais clara, só na exibição: a cor salva na nota
@@ -4087,7 +4088,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   mesma coisa que o "X Fechar" à direita — duas setas pra uma
                   única ação. No lugar dela, o Desfazer agora fica sempre à
                   vista, sem precisar abrir o "•••". */}
-              {!readOnly && (
+              {!readOnly && (<>
                 <button
                   onClick={undo}
                   disabled={!canUndo}
@@ -4095,9 +4096,18 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   title="Desfazer"
                   aria-label="Desfazer"
                 >
-                  <Undo2 size={22} style={{ color: textColor }} />
+                  <Undo2 size={20} style={{ color: textColor }} />
                 </button>
-              )}
+                <button
+                  onClick={redo}
+                  disabled={!canRedo}
+                  className="p-1.5 rounded-lg hover:bg-black/10 transition-colors shrink-0 disabled:opacity-30"
+                  title="Refazer"
+                  aria-label="Refazer"
+                >
+                  <Redo2 size={20} style={{ color: textColor }} />
+                </button>
+              </>)}
 
               {readOnly ? (
                 <div
@@ -4154,17 +4164,6 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 atrás do botão "•••", só aparece quando showMoreMenu é true */}
             {showMoreMenu && (
             <div className="flex items-center gap-1 px-2 pb-1 overflow-x-auto no-scrollbar" style={{ WebkitOverflowScrolling: "touch" }}>
-              {/* Cor da nota — sempre visível em modo edição */}
-              {!readOnly && (
-                <button
-                  onClick={() => setShowColorPicker(!showColorPicker)}
-                  className="rounded-md border-2 border-white/60 shadow-sm shrink-0 transition-transform hover:scale-110 flex items-center justify-center"
-                  style={{ background: NOTE_COLORS.find((c) => c.value === selectedColor)?.dot || "#FEF9C3", width: 44, height: 44 }}
-                  title="Cor da nota"
-                  aria-label="Cor da nota"
-                />
-              )}
-
               {/* Desfazer removido daqui — agora fica sempre visível na
                   linha 1 do cabeçalho, sem precisar abrir esse menu. */}
 
@@ -4211,6 +4210,19 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
                 )}
               </button>
+
+              {/* Inserir (clipe) — abre a mesma gaveta do botão "+" da faixa de ferramentas */}
+              {!readOnly && (
+                <button
+                  onClick={() => setShowFab(true)}
+                  className="p-2 rounded-lg hover:bg-black/10 transition-all shrink-0 flex items-center justify-center"
+                  title="Inserir (foto, OCR, QR, lista, tabela, voz, agendar)"
+                  aria-label="Inserir"
+                  style={{ color: textColor, minWidth: 44, minHeight: 44 }}
+                >
+                  <Paperclip size={22} />
+                </button>
+              )}
 
               {/* Compartilhar — sempre visível */}
               {editingNote && (
@@ -4306,6 +4318,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 </button>
               ))}
 
+              <div aria-hidden style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0, margin: "0 4px" }} />
+
               <button
                 onClick={toggleHighContrast}
                 title="Alto contraste"
@@ -4348,6 +4362,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 <BookOpen size={17} />
               </button>
 
+              <div aria-hidden style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0, margin: "0 4px" }} />
+
               {isNative() && (
                 <button
                   onClick={cycleSelMenuPos}
@@ -4381,6 +4397,258 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
           )}
           </div>
           </div>
+
+          {/* ── FAIXA DE FERRAMENTAS (só ao editar): Aa, + (inserir) e Salvar ficam no topo,
+               onde o teclado e a barra do Android não cobrem. Em modo visualização a nota fica limpa. ── */}
+          {!readOnly && (
+            <div className="shrink-0" style={{ background: theme.headerBg, borderTop: `1px solid ${theme.lines}`, transition: "background 0.3s ease" }}>
+              <div className="relative">
+                <div className="flex items-center gap-2 px-3 py-1">
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setShowFormatBar((v) => !v)}
+                    className="flex items-center justify-center rounded-full transition-all active:scale-95"
+                    style={{
+                      width: 38, height: 38,
+                      background: showFormatBar ? "#1A1A2E" : "rgba(255,255,255,0.7)",
+                      border: `2px solid ${theme.borderAccent}`,
+                      color: showFormatBar ? "#FFF" : "#1A1A2E",
+                      fontSize: 15, fontWeight: 800, lineHeight: 1,
+                    }}
+                    title="Formatação do texto (cor da letra, fundo, negrito, alinhar, fonte, dividir)"
+                    aria-label="Formatação do texto"
+                    aria-pressed={showFormatBar}
+                  >
+                    Aa
+                  </button>
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setShowFab((v) => !v)}
+                    className="flex items-center justify-center rounded-full transition-all active:scale-95"
+                    style={{
+                      width: 38, height: 38,
+                      background: showFab ? "#1A1A2E" : "rgba(255,255,255,0.7)",
+                      border: `2px solid ${theme.borderAccent}`,
+                      color: showFab ? "#FFF" : "#1A1A2E",
+                    }}
+                    title="Inserir (foto, OCR, QR, lista, tabela, voz, agendar)"
+                    aria-label="Inserir"
+                  >
+                    {showFab ? <X size={20} /> : <Plus size={22} strokeWidth={2.5} />}
+                  </button>
+
+                  <div className="flex-1" />
+
+                  <button
+                    onClick={editingNote ? handleSaveAndBackToView : () => doSaveAndClose("publicada")}
+                    disabled={!title.trim() && !blocksToPlainText(blocks).trim()}
+                    className="flex items-center justify-center rounded-full transition-all active:scale-95 disabled:opacity-50"
+                    style={{ background: "#2D9E7F", width: 38, height: 38, boxShadow: "0 3px 10px rgba(45,158,127,0.35)" }}
+                    title="Salvar"
+                    aria-label="Salvar"
+                  >
+                    <Check size={20} color="#FFF" strokeWidth={2.5} />
+                  </button>
+                </div>
+              {showFab && (
+                <>
+                  <div className="fixed inset-0 z-[60]" onClick={() => setShowFab(false)} />
+                  <div
+                    className="absolute z-[70] left-2 right-2"
+                    style={{
+                      top: "calc(100% + 2px)", maxHeight: "58vh", overflowY: "auto", WebkitOverflowScrolling: "touch",
+                      background: isDark ? "#2F2F2F" : "#FFFFFF", borderRadius: 16, padding: "6px 8px 8px",
+                      boxShadow: "0 8px 28px rgba(0,0,0,0.22)",
+                    }}
+                  >
+                    {(() => {
+                      type Item = { icon: React.ReactNode; label: string; action: () => void; disabled?: boolean };
+                      const grupos: { titulo: string; itens: Item[] }[] = [
+                        {
+                          titulo: "Fotos",
+                          itens: [
+                            { icon: <Camera size={18} />, label: "Câmera", action: async () => { setShowFab(false); if (isNative()) { const f = await takeNativePhoto("camera"); if (f) await addPhotos([f]); } else { cameraInputRef.current?.click(); } } },
+                            { icon: <ImagePlus size={18} />, label: "Galeria (uma ou várias)", action: () => { setShowFab(false); fileInputRef.current?.click(); } },
+                          ],
+                        },
+                        {
+                          titulo: "Ler da imagem",
+                          itens: [
+                            { icon: ocrLoading ? <Loader2 size={18} className="animate-spin" /> : <ScanSearch size={18} />, label: "OCR (texto da foto)", action: () => { setShowOcrModal(true); setShowFab(false); } },
+                            { icon: qrLoading ? <Loader2 size={18} className="animate-spin" /> : <ScanLine size={18} />, label: "QR", action: () => { handleStartQrScanner(); setShowFab(false); } },
+                          ],
+                        },
+                        {
+                          titulo: "Inserir",
+                          itens: [
+                            { icon: <ListChecks size={18} />, label: "Lista", action: () => { addChecklist(); setShowFab(false); } },
+                            { icon: <Table2 size={18} />, label: "Tabela Manual", action: () => { addTable(); setShowFab(false); } },
+                            ...(voiceSupported ? [{ icon: isListening ? <MicOff size={18} /> : <Mic size={18} />, label: isListening ? "Parar voz" : "Voz", action: () => { toggleVoice(); setShowFab(false); } }] : []),
+                            ...(onSchedule ? [{ icon: <CalendarPlus size={18} />, label: "Agendar", action: () => { setScheduleDate(new Date().toISOString().slice(0, 10)); setScheduleTime("09:00"); setScheduleSound(null); setShowScheduleDialog(true); setShowFab(false); } }] : []),
+                          ],
+                        },
+                        {
+                          titulo: "Ajustes das fotos",
+                          itens: [
+                            { icon: <Crop size={18} />, label: cropOnAdd ? "Cortar ao adicionar: sim" : "Cortar ao adicionar: não", action: () => { toggleCropOnAdd(); } },
+                            ...(temFotos ? [{
+                              icon: reduzindoFotos ? <Loader2 size={18} className="animate-spin" /> : <span aria-hidden style={{ fontSize: 16, lineHeight: 1 }}>📉</span>,
+                              label: reduzindoFotos ? "Reduzindo…" : fotosNoMinimo ? `Fotos no mínimo · ${formatarMB(bytesFotos)}` : `Reduzir fotos · ${formatarMB(bytesFotos)}`,
+                              // não fecha a gaveta: dá para tocar de novo e ver o tamanho cair
+                              action: () => { reduzirFotosDaNota(); },
+                              disabled: reduzindoFotos || fotosNoMinimo,
+                            }] : []),
+                          ],
+                        },
+                      ];
+                      return grupos.map((g) => (
+                        <div key={g.titulo} style={{ marginTop: 6 }}>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: isDark ? "#BDBDBD" : "#6B7280", padding: "4px 8px" }}>{g.titulo}</div>
+                          {g.itens.map((item, i) => (
+                            <button
+                              key={i}
+                              onClick={item.action}
+                              disabled={item.disabled}
+                              className="flex items-center gap-3 w-full px-3 rounded-xl transition-all active:scale-[0.98]"
+                              style={{
+                                minHeight: 44, textAlign: "left",
+                                background: "transparent",
+                                color: item.disabled ? "#9E9E9E" : (isDark ? "#FFF" : "#1A1A2E"),
+                                opacity: item.disabled ? 0.5 : 1,
+                              }}
+                            >
+                              <span style={{ color: isDark ? "#FFF" : theme.textMuted, display: "flex" }}>{item.icon}</span>
+                              <span className="text-sm font-semibold">{item.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </>
+              )}
+              </div>
+              {/* ── Painel de formatação do texto — abre pelo botão "Aa" da faixa de ferramentas (topo).
+               Fica no topo, logo abaixo da faixa, e o teclado não cobre mais.
+               O menu Copiar/Recortar do Android não cobre mais esses botões. ── */}
+          {!readOnly && showFormatBar && !(calcRow && tecladoProprio) && (
+            <div
+              className="flex flex-col gap-2 px-3 py-2 shrink-0"
+              style={{ background: theme.toolbarBg, borderTop: `1px solid ${theme.lines}` }}
+            >
+              {/* Fundo da nota — as mesmas cores que ficavam no quadradinho do menu ••• */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <span style={{ fontSize: 12, fontWeight: 700, color: theme.textMuted, flexShrink: 0 }}>Fundo</span>
+                {NOTE_COLORS.map((c) => (
+                  <button
+                    key={c.value}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setSelectedColor(c.value)}
+                    style={{
+                      width: 28, height: 28, borderRadius: "50%", background: c.dot, flexShrink: 0,
+                      border: selectedColor === c.value ? "2px solid #1A1A2E" : `2px solid ${theme.lines}`,
+                    }}
+                    title={`Fundo da nota: ${c.label}`}
+                    aria-label={`Fundo da nota: ${c.label}`}
+                  />
+                ))}
+              </div>
+              {activeBlockIdx !== null && blocks[activeBlockIdx]?.type === "text" ? (
+                <>
+                  {/* Linha 1: cores (só no trecho selecionado ou no que for digitado a seguir) + negrito */}
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    {TEXT_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => applyInlineFormat(activeBlockIdx, "foreColor", c)}
+                        style={{
+                          width: 30, height: 30, borderRadius: "50%", background: c === TEXT_COLORS[0] ? textColor : c, flexShrink: 0,
+                          border: c === TEXT_COLORS[0] ? `2px solid ${theme.lines}` : "2px solid transparent",
+                        }}
+                        title={c === TEXT_COLORS[0] ? "Cor normal do texto (muda sozinha no modo noturno)" : "Cor do texto selecionado"}
+                        aria-label={c === TEXT_COLORS[0] ? "Cor normal do texto" : "Cor do texto selecionado"}
+                      />
+                    ))}
+                    <div style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0 }} />
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applyInlineFormat(activeBlockIdx, "bold")}
+                      title="Negrito no texto selecionado"
+                      aria-label="Negrito no texto selecionado"
+                      style={{
+                        width: 34, height: 34, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                        background: "transparent",
+                        border: `1px solid ${theme.lines}`, color: theme.text,
+                      }}
+                    >
+                      <BoldIcon size={16} />
+                    </button>
+                  </div>
+
+                  {/* Linha 2: fonte, alinhamento (parágrafo inteiro) e dividir o bloco no cursor */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const keys = Object.keys(FONT_OPTIONS);
+                        const cur = blocks[activeBlockIdx].style?.font || "default";
+                        const next = keys[(keys.indexOf(cur) + 1) % keys.length];
+                        applyTextStyle(activeBlockIdx, { font: next });
+                      }}
+                      title="Trocar fonte (parágrafo inteiro)"
+                      style={{ fontSize: 12, fontWeight: 700, padding: "0 10px", height: 34, borderRadius: 8, background: "transparent", border: `1px solid ${theme.lines}`, color: theme.text, flexShrink: 0, whiteSpace: "nowrap" }}
+                    >
+                      {FONT_OPTIONS[blocks[activeBlockIdx].style?.font || "default"].label}
+                    </button>
+
+                    <div style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0 }} />
+
+                    {([
+                      { v: "left", icon: <AlignLeft size={16} /> },
+                      { v: "center", icon: <AlignCenter size={16} /> },
+                      { v: "right", icon: <AlignRight size={16} /> },
+                    ] as const).map((a) => (
+                      <button
+                        key={a.v}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => applyTextStyle(activeBlockIdx, { align: a.v })}
+                        title={`Alinhar à ${a.v === "left" ? "esquerda" : a.v === "center" ? "centro" : "direita"}`}
+                        style={{
+                          width: 34, height: 34, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                          background: (blocks[activeBlockIdx].style?.align || "left") === a.v ? theme.borderAccent : "transparent",
+                          border: `1px solid ${theme.lines}`, color: theme.text,
+                        }}
+                      >
+                        {a.icon}
+                      </button>
+                    ))}
+
+                    <div style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0 }} />
+
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => splitBlockAtCursor(activeBlockIdx)}
+                      title="Dividir texto aqui (cada parte pode ter formatação diferente)"
+                      style={{
+                        display: "flex", alignItems: "center", gap: 4, padding: "0 10px", height: 34, borderRadius: 8, flexShrink: 0,
+                        background: "transparent", border: `1px solid ${theme.lines}`, color: theme.text, fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
+                      }}
+                    >
+                      <Scissors size={14} /> Dividir aqui
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: 12, color: theme.textMuted, textAlign: "center", padding: "6px 0" }}>
+                  Toque dentro de um texto para formatar
+                </div>
+              )}
+            </div>
+          )}
+
+            </div>
+          )}
 
           {/* ── LINED PAPER BODY ── */}
           <div
@@ -5326,108 +5594,6 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
             </>
           )}
 
-          {/* ── Painel de formatação do texto — abre pelo botão "Aa" da barra de baixo.
-               Fica logo acima do teclado, em 2 linhas, sem precisar rolar para o lado.
-               O menu Copiar/Recortar do Android não cobre mais esses botões. ── */}
-          {!readOnly && showFormatBar && !(calcRow && tecladoProprio) && (
-            <div
-              className="flex flex-col gap-2 px-3 py-2 shrink-0"
-              style={{ background: theme.toolbarBg, borderTop: `1px solid ${theme.lines}` }}
-            >
-              {activeBlockIdx !== null && blocks[activeBlockIdx]?.type === "text" ? (
-                <>
-                  {/* Linha 1: cores (só no trecho selecionado ou no que for digitado a seguir) + negrito */}
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    {TEXT_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => applyInlineFormat(activeBlockIdx, "foreColor", c)}
-                        style={{
-                          width: 30, height: 30, borderRadius: "50%", background: c === TEXT_COLORS[0] ? textColor : c, flexShrink: 0,
-                          border: c === TEXT_COLORS[0] ? `2px solid ${theme.lines}` : "2px solid transparent",
-                        }}
-                        title={c === TEXT_COLORS[0] ? "Cor normal do texto (muda sozinha no modo noturno)" : "Cor do texto selecionado"}
-                        aria-label={c === TEXT_COLORS[0] ? "Cor normal do texto" : "Cor do texto selecionado"}
-                      />
-                    ))}
-                    <div style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0 }} />
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => applyInlineFormat(activeBlockIdx, "bold")}
-                      title="Negrito no texto selecionado"
-                      aria-label="Negrito no texto selecionado"
-                      style={{
-                        width: 34, height: 34, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                        background: "transparent",
-                        border: `1px solid ${theme.lines}`, color: theme.text,
-                      }}
-                    >
-                      <BoldIcon size={16} />
-                    </button>
-                  </div>
-
-                  {/* Linha 2: fonte, alinhamento (parágrafo inteiro) e dividir o bloco no cursor */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        const keys = Object.keys(FONT_OPTIONS);
-                        const cur = blocks[activeBlockIdx].style?.font || "default";
-                        const next = keys[(keys.indexOf(cur) + 1) % keys.length];
-                        applyTextStyle(activeBlockIdx, { font: next });
-                      }}
-                      title="Trocar fonte (parágrafo inteiro)"
-                      style={{ fontSize: 12, fontWeight: 700, padding: "0 10px", height: 34, borderRadius: 8, background: "transparent", border: `1px solid ${theme.lines}`, color: theme.text, flexShrink: 0, whiteSpace: "nowrap" }}
-                    >
-                      {FONT_OPTIONS[blocks[activeBlockIdx].style?.font || "default"].label}
-                    </button>
-
-                    <div style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0 }} />
-
-                    {([
-                      { v: "left", icon: <AlignLeft size={16} /> },
-                      { v: "center", icon: <AlignCenter size={16} /> },
-                      { v: "right", icon: <AlignRight size={16} /> },
-                    ] as const).map((a) => (
-                      <button
-                        key={a.v}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => applyTextStyle(activeBlockIdx, { align: a.v })}
-                        title={`Alinhar à ${a.v === "left" ? "esquerda" : a.v === "center" ? "centro" : "direita"}`}
-                        style={{
-                          width: 34, height: 34, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                          background: (blocks[activeBlockIdx].style?.align || "left") === a.v ? theme.borderAccent : "transparent",
-                          border: `1px solid ${theme.lines}`, color: theme.text,
-                        }}
-                      >
-                        {a.icon}
-                      </button>
-                    ))}
-
-                    <div style={{ width: 1, height: 22, background: theme.lines, flexShrink: 0 }} />
-
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => splitBlockAtCursor(activeBlockIdx)}
-                      title="Dividir texto aqui (cada parte pode ter formatação diferente)"
-                      style={{
-                        display: "flex", alignItems: "center", gap: 4, padding: "0 10px", height: 34, borderRadius: 8, flexShrink: 0,
-                        background: "transparent", border: `1px solid ${theme.lines}`, color: theme.text, fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
-                      }}
-                    >
-                      <Scissors size={14} /> Dividir aqui
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 12, color: theme.textMuted, textAlign: "center", padding: "6px 0" }}>
-                  Toque dentro de um texto para formatar
-                </div>
-              )}
-            </div>
-          )}
-
           {/* ── TECLADO DO APP (números e operações): ocupa o lugar do rodapé enquanto a calculadora da linha está aberta ── */}
           {!readOnly && calcRow && tecladoProprio ? (
             <div
@@ -5480,130 +5646,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               })()}
             </div>
           ) : !readOnly ? (
-            <div
-              className="flex items-center justify-between px-5 shrink-0"
-              style={{
-                background: theme.toolbarBg,
-                borderTop: `1px solid ${theme.lines}`,
-                paddingTop: 3,
-                paddingBottom: "calc(2px + env(safe-area-inset-bottom))",
-                gap: 12,
-              }}
-            >
-              {/* Esquerda: FAB ⋮ e botão Aa (abre o painel de formatação) */}
-              <div className="flex items-center gap-2">
-              <div className="relative">
-                {showFab && (
-                  <>
-                    <div className="fixed inset-0 z-[60]" onClick={() => setShowFab(false)} />
-                    <div
-                      className="absolute z-[70] flex flex-col gap-2"
-                      style={{ bottom: 50, left: 0, minWidth: 180 }}
-                    >
-                      {[
-                        { icon: <Camera size={18} />, label: "Câmera", action: async () => { setShowFab(false); if (isNative()) { const f = await takeNativePhoto("camera"); if (f) await addPhotos([f]); } else { cameraInputRef.current?.click(); } } },
-                        { icon: <ImagePlus size={18} />, label: "Galeria", action: async () => { setShowFab(false); if (isNative()) { const f = await takeNativePhoto("gallery"); if (f) await addPhotos([f]); } else { fileInputRef.current?.click(); } } },
-                        ...(isNative() ? [{ icon: <span aria-hidden style={{ fontSize: 16, lineHeight: 1 }}>🖼️</span>, label: "Galeria (várias)", action: () => { setShowFab(false); fileInputRef.current?.click(); } }] : []),
-                        { icon: <Crop size={18} />, label: cropOnAdd ? "Cortar ao adicionar: sim" : "Cortar ao adicionar: não", action: () => { toggleCropOnAdd(); } },
-                        { icon: ocrLoading ? <Loader2 size={18} className="animate-spin" /> : <ScanSearch size={18} />, label: "OCR", action: () => { setShowOcrModal(true); setShowFab(false); } },
-                        { icon: qrLoading ? <Loader2 size={18} className="animate-spin" /> : <ScanLine size={18} />, label: "QR", action: () => { handleStartQrScanner(); setShowFab(false); } },
-                        { icon: <ListChecks size={18} />, label: "Lista", action: () => { addChecklist(); setShowFab(false); } },
-                        { icon: <Table2 size={18} />, label: "Tabela Manual", action: () => { addTable(); setShowFab(false); } },
-                        ...(voiceSupported ? [{ icon: isListening ? <MicOff size={18} /> : <Mic size={18} />, label: isListening ? "Parar voz" : "Voz", action: () => { toggleVoice(); setShowFab(false); } }] : []),
-                        ...(onSchedule ? [{ icon: <CalendarPlus size={18} />, label: "Agendar", action: () => { setScheduleDate(new Date().toISOString().slice(0, 10)); setScheduleTime("09:00"); setScheduleSound(null); setShowScheduleDialog(true); setShowFab(false); } }] : []),
-                        ...(temFotos ? [{
-                          icon: reduzindoFotos ? <Loader2 size={18} className="animate-spin" /> : <span aria-hidden style={{ fontSize: 16, lineHeight: 1 }}>📉</span>,
-                          label: reduzindoFotos ? "Reduzindo…" : fotosNoMinimo ? `Fotos no mínimo · ${formatarMB(bytesFotos)}` : `Reduzir fotos · ${formatarMB(bytesFotos)}`,
-                          // não fecha o menu: dá para tocar de novo e ver o tamanho cair
-                          action: () => { reduzirFotosDaNota(); },
-                          disabled: reduzindoFotos || fotosNoMinimo,
-                        }] : []),
-                        { icon: <Undo2 size={18} />, label: "Desfazer", action: () => { undo(); setShowFab(false); }, disabled: !canUndo },
-                        { icon: <Redo2 size={18} />, label: "Refazer", action: () => { redo(); setShowFab(false); }, disabled: !canRedo },
-                      ].map((item, i) => (
-                        <button
-                          key={i}
-                          onClick={item.action}
-                          disabled={item.disabled}
-                          className="flex items-center gap-3 px-4 py-2.5 rounded-2xl transition-all active:scale-95"
-                          style={{
-                            background: isDark ? "#3A3A3A" : "#FFFFFF",
-                            color: item.disabled ? "#BDBDBD" : (isDark ? "#FFF" : "#1A1A2E"),
-                            boxShadow: "0 4px 16px rgba(0,0,0,0.15)",
-                            opacity: item.disabled ? 0.5 : 1,
-                          }}
-                        >
-                          <span style={{ color: isDark ? "#FFF" : theme.textMuted }}>{item.icon}</span>
-                          <span className="text-sm font-semibold">{item.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-                <button
-                  onClick={() => setShowFab((v) => !v)}
-                  className="flex items-center justify-center rounded-full transition-all active:scale-95"
-                  style={{
-                    width: 40, height: 40,
-                    background: showFab ? "#1A1A2E" : theme.headerBg,
-                    border: `2px solid ${theme.borderAccent}`,
-                    color: showFab ? "#FFF" : theme.textMuted,
-                  }}
-                  title="Opções"
-                >
-                  {showFab ? <X size={20} /> : (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>
-                    </svg>
-                  )}
-                </button>
-              </div>
-              <button
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setShowFormatBar((v) => !v)}
-                className="flex items-center justify-center rounded-full transition-all active:scale-95"
-                style={{
-                  width: 40, height: 40,
-                  background: showFormatBar ? "#1A1A2E" : theme.headerBg,
-                  border: `2px solid ${theme.borderAccent}`,
-                  color: showFormatBar ? "#FFF" : theme.textMuted,
-                  fontSize: 15, fontWeight: 800, lineHeight: 1,
-                }}
-                title="Formatação do texto (cor, negrito, alinhar, fonte, dividir)"
-                aria-label="Formatação do texto"
-                aria-pressed={showFormatBar}
-              >
-                Aa
-              </button>
-              </div>
-
-              {/* Salvar ✓ — centro */}
-              <button
-                onClick={editingNote ? handleSaveAndBackToView : () => doSaveAndClose("publicada")}
-                disabled={!title.trim() && !blocksToPlainText(blocks).trim()}
-                className="flex items-center justify-center rounded-full transition-all active:scale-95 disabled:opacity-50"
-                style={{ background: "#2D9E7F", width: 40, height: 40, boxShadow: "0 4px 14px rgba(45,158,127,0.4)" }}
-                title="Salvar"
-              >
-                <Check size={20} color="#FFF" strokeWidth={2.5} />
-              </button>
-
-              <div className="flex items-center justify-end gap-2">
-              <div style={{ width: 40, height: 40 }} aria-hidden />
-              {/* Fechar — direita, mesmo tamanho do "⋮" à esquerda. Antes era
-                  só um espaço vazio pra centralizar o Salvar; agora dá acesso
-                  rápido pra fechar a nota sem esticar o polegar até o topo. */}
-              <button
-                onClick={handleClose}
-                className="flex items-center justify-center rounded-full transition-all active:scale-95"
-                style={{ width: 40, height: 40, background: theme.headerBg, border: `2px solid ${theme.borderAccent}`, color: theme.textMuted }}
-                title="Fechar"
-                aria-label="Fechar"
-              >
-                <X size={20} />
-              </button>
-              </div>
-            </div>
+            <div aria-hidden className="shrink-0" style={{ background: theme.toolbarBg, height: "env(safe-area-inset-bottom)" }} />
           ) : (
             <div
               className="flex flex-wrap gap-x-3 gap-y-1.5 px-3 pt-2 shrink-0 justify-between items-center"
