@@ -818,6 +818,20 @@ function ImageAnnotator({
   const [canvasBox, setCanvasBox] = useState({ left: 0, top: 0, w: 0, h: 0 });
   const cropDragRef = useRef<{ mode: string; startX: number; startY: number; rect: CropRect } | null>(null);
 
+  // mede o espaço livre da área da foto (descontando o respiro de 8px de cada lado),
+  // para a foto — inclusive um print comprido — caber INTEIRA na tela, em largura e altura
+  const [wrapBox, setWrapBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const m = () => setWrapBox({ w: Math.max(0, el.clientWidth - 16), h: Math.max(0, el.clientHeight - 16) });
+    m();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(m) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", m);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", m); };
+  }, []);
+
   // mede onde a foto está na tela, para o retângulo de corte ficar exatamente por cima dela
   useLayoutEffect(() => {
     const c = canvasRef.current;
@@ -827,7 +841,7 @@ function ImageAnnotator({
     const t = setTimeout(measure, 220); // depois da animação do zoom
     window.addEventListener("resize", measure);
     return () => { clearTimeout(t); window.removeEventListener("resize", measure); };
-  }, [ready, zoom, canvasSize, tool]);
+  }, [ready, zoom, canvasSize, tool, wrapBox.w, wrapBox.h]);
 
   // ao escolher "Cortar", começa com um retângulo um pouco menor que a foto
   useEffect(() => {
@@ -1219,7 +1233,9 @@ function ImageAnnotator({
           <canvas
             ref={canvasRef}
             style={{
-              width: `${canvasSize.w * zoom}px`,
+              width: `${zoom <= 1 && wrapBox.w > 0 && wrapBox.h > 0 && canvasSize.h > 0
+                ? Math.min(canvasSize.w, wrapBox.w, wrapBox.h * (canvasSize.w / canvasSize.h))
+                : canvasSize.w * zoom}px`,
               maxWidth: zoom <= 1 ? "100%" : "none",
               height: "auto",
               touchAction: "none",
