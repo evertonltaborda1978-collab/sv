@@ -1964,6 +1964,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // Menu "•••" que esconde a barra de ferramentas (cor, copiar, tema, tamanho de
   // fonte, formatação de texto etc.), deixando só uma linha limpa pra digitar.
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  // Menu de tamanho da letra (botão "A" da linha de ferramentas): guarda onde abrir na tela
+  const [sizeMenu, setSizeMenu] = useState<{ top: number; left: number } | null>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   // Fechou a nota no meio do "cortar ao adicionar": descarta a fila
   useEffect(() => {
@@ -4297,26 +4299,61 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               </span>
             )}
             <div className="flex items-center gap-1.5 shrink-0">
-              {[14, 16, 20, 24, 30].map((size, i) => (
-                <button
-                  key={size}
-                  onClick={() => changeEditorFontSize(size)}
-                  style={{
-                    width: 34, height: 34,
-                    borderRadius: 8,
-                    background: editorFontSize === size ? theme.borderAccent : "transparent",
-                    border: `0.5px solid ${editorFontSize === size ? theme.borderAccent : theme.lines}`,
-                    fontSize: 11 + i * 3,
-                    fontWeight: 700,
-                    color: editorFontSize === size ? isDark ? "#1A1A2E" : "#fff" : theme.textMuted,
-                    cursor: "pointer",
-                    lineHeight: 1,
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                  }}
-                >
-                  A
-                </button>
-              ))}
+              <button
+                onClick={(e) => {
+                  if (sizeMenu) { setSizeMenu(null); return; }
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setSizeMenu({ top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - 188)) });
+                }}
+                title="Tamanho da letra"
+                aria-label="Tamanho da letra"
+                aria-expanded={!!sizeMenu}
+                style={{
+                  height: 34, borderRadius: 8, padding: "0 10px", flexShrink: 0,
+                  background: sizeMenu ? theme.borderAccent : "transparent",
+                  border: `1px solid ${theme.borderAccent}`,
+                  color: sizeMenu ? (isDark ? "#1A1A2E" : "#fff") : theme.textMuted,
+                  fontSize: 15, fontWeight: 700, lineHeight: 1,
+                  display: "flex", alignItems: "center", gap: 4,
+                }}
+              >
+                A<span style={{ fontSize: 10 }}>{sizeMenu ? "▴" : "▾"}</span>
+              </button>
+              {sizeMenu && typeof document !== "undefined" && createPortal(
+                <>
+                  <div style={{ position: "fixed", inset: 0, zIndex: 94 }} onClick={() => setSizeMenu(null)} />
+                  <div
+                    style={{
+                      position: "fixed", top: sizeMenu.top, left: sizeMenu.left, zIndex: 95, width: 180,
+                      background: isDark ? "#2F2F2F" : "#FFFFFF", borderRadius: 14, padding: 4,
+                      boxShadow: "0 8px 28px rgba(0,0,0,0.25)",
+                    }}
+                  >
+                    {[
+                      { v: 14, nome: "Bem pequena", fs: 13 },
+                      { v: 16, nome: "Pequena", fs: 15 },
+                      { v: 20, nome: "Média", fs: 18 },
+                      { v: 24, nome: "Grande", fs: 21 },
+                      { v: 30, nome: "Bem grande", fs: 25 },
+                    ].map((o) => (
+                      <button
+                        key={o.v}
+                        onClick={() => { changeEditorFontSize(o.v); setSizeMenu(null); }}
+                        className="flex items-center justify-between w-full px-3 rounded-xl"
+                        style={{
+                          minHeight: 42, textAlign: "left",
+                          background: editorFontSize === o.v ? theme.borderAccent : "transparent",
+                          color: editorFontSize === o.v ? (isDark ? "#1A1A2E" : "#fff") : (isDark ? "#FFF" : "#1A1A2E"),
+                        }}
+                      >
+                        <span className="text-sm font-semibold">{o.nome}</span>
+                        <span style={{ fontSize: o.fs, fontWeight: 700, lineHeight: 1 }}>A</span>
+                      </button>
+                    ))}
+                  </div>
+                </>,
+                document.body
+              )}
 
             </div>
 
