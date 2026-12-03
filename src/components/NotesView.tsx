@@ -124,6 +124,11 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
   // último conteúdo compartilhado processado e ignora uma repetição
   // idêntica que chegue nos segundos seguintes.
   const lastSharedRef = useRef<{ signature: string; at: number } | null>(null);
+  // Conteúdo que chegou de outro app e vai abrir uma nota NOVA já preenchida (texto e fotos)
+  const [sharedInitial, setSharedInitial] = useState<{ title: string; content: string; images?: string[] } | null>(null);
+  // Para o recebimento saber, sem recriar o listener, se já tem uma nota aberta no editor
+  const dialogOpenRef = useRef(false);
+  dialogOpenRef.current = dialogOpen;
 
   useEffect(() => {
     const consumeSharedNote = () => {
@@ -131,29 +136,36 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
       if (!raw) return;
       sessionStorage.removeItem("shared_note_data");
       try {
-        const data = JSON.parse(raw) as { title?: string; content?: string; image?: string | null };
+        const data = JSON.parse(raw) as { title?: string; content?: string; image?: string | null; images?: string[] };
         const title = data.title || "";
         const text = data.content || "";
-        if (!title && !text && !data.image) return;
+        const imagens = (data.images && data.images.length > 0 ? data.images : data.image ? [data.image] : []).filter(Boolean) as string[];
+        if (!title && !text && imagens.length === 0) return;
 
-        const signature = `${title}|${text}|${data.image || ""}`;
+        const signature = `${title}|${text}|${imagens.map((i) => `${i.length}:${i.slice(-40)}`).join(",")}`;
         const now = Date.now();
         if (lastSharedRef.current && lastSharedRef.current.signature === signature && now - lastSharedRef.current.at < 4000) {
           return; // mesmo compartilhamento chegou de novo em seguida — ignora
         }
         lastSharedRef.current = { signature, at: now };
 
-        // As fotos de uma nota não ficam soltas num campo à parte — elas
-        // vivem DENTRO do texto da nota, como um "bloco" de imagem (é assim
-        // que o NoteEditor lê e mostra o conteúdo). Por isso montamos o
-        // conteúdo nesse formato de blocos, em vez de só texto puro.
-        const blocks: Array<{ type: string; content?: string; url?: string }> = [];
-        if (text) blocks.push({ type: "text", content: text });
-        if (data.image) blocks.push({ type: "image", url: data.image });
-        const content = JSON.stringify(blocks);
-
-        onAdd(title, content, data.image ? [data.image] : []);
-        toast({ title: "📥 Nota criada a partir do compartilhamento" });
+        if (dialogOpenRef.current) {
+          // Já tem uma nota aberta no editor: não troca a nota que a pessoa está escrevendo.
+          // Guarda o que chegou como nota nova, direto na lista (como antes).
+          const blocks: Array<{ type: string; content?: string; url?: string }> = [];
+          if (text) blocks.push({ type: "text", content: text });
+          for (const url of imagens) blocks.push({ type: "image", url });
+          onAdd(title, JSON.stringify(blocks), imagens);
+          toast({ title: "📥 Nota criada a partir do compartilhamento" });
+        } else {
+          // Abre uma nota NOVA já preenchida com o título, o texto e as fotos recebidos.
+          // Só vira nota guardada quando a pessoa confirma (✓) no editor.
+          setEditingNote(null);
+          setEditorReadOnly(false);
+          setSharedInitial({ title, content: text, images: imagens });
+          setDialogOpen(true);
+          toast({ title: "📥 Nota nova com o conteúdo compartilhado", description: "Toque no ✓ para guardar." });
+        }
       } catch (e) {
         console.error("Erro ao ler conteúdo compartilhado:", e);
       }
@@ -464,9 +476,10 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
           // Ao fechar a nota, volta a lista pro topo (onde ficam as mais
           // recentes) — sem isso, a rolagem ficava do jeito que estava
           // antes de abrir a nota.
-          if (!v) window.scrollTo({ top: 0, behavior: "auto" });
+          if (!v) { window.scrollTo({ top: 0, behavior: "auto" }); setSharedInitial(null); }
         }}
         editingNote={editingNote}
+        initialSharedData={sharedInitial}
         readOnly={editorReadOnly}
         onSetReadOnly={setEditorReadOnly}
         onSave={handleSave}

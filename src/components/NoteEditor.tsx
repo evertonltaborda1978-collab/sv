@@ -570,7 +570,7 @@ interface NoteEditorProps {
   editingNote: Note | null;
   readOnly?: boolean;
   onSetReadOnly?: (readOnly: boolean) => void;
-  initialSharedData?: { title: string; content: string } | null;
+  initialSharedData?: { title: string; content: string; images?: string[] } | null;
   onSave: (
     title: string,
     content: string,
@@ -2277,13 +2277,16 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
         setBlocks(finalBlocks);
         initialBlocksForHistory = finalBlocks;
         setSelectedColor(editingNote.color);
-      } else if (initialSharedData && (initialSharedData.title || initialSharedData.content)) {
-        // Pre-fill from shared content received from another app
+      } else if (initialSharedData && (initialSharedData.title || initialSharedData.content || (initialSharedData.images && initialSharedData.images.length > 0))) {
+        // Pre-fill from shared content received from another app (texto e/ou fotos)
         setTitle(initialSharedData.title || "");
         initialTitleForHistory = initialSharedData.title || "";
-        const sharedBlocks = [{ type: "text" as const, content: initialSharedData.content || "" }];
-        setBlocks(sharedBlocks);
-        initialBlocksForHistory = sharedBlocks;
+        const sharedBlocks: ContentBlock[] = [];
+        if (initialSharedData.content) sharedBlocks.push({ type: "text", content: initialSharedData.content });
+        for (const url of initialSharedData.images || []) sharedBlocks.push({ type: "image", url });
+        const finalShared = ensureTrailingTextBlock(sharedBlocks.length > 0 ? sharedBlocks : [{ type: "text", content: "" }]);
+        setBlocks(finalShared);
+        initialBlocksForHistory = finalShared;
         setSelectedColor(NOTE_COLORS[0].value);
       } else {
         setTitle("");
@@ -2325,7 +2328,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     setViewTy(0);
     setViewRotation(0);
     setEditingImageIdx(null);
-  }, [open, editingNote?.id, initialSharedData?.title, initialSharedData?.content]);
+  }, [open, editingNote?.id, initialSharedData?.title, initialSharedData?.content, initialSharedData?.images?.length]);
 
   const [highContrast, setHighContrast] = useState<boolean>(() => localStorage.getItem("editor_high_contrast") === "true");
   const toggleHighContrast = () => {
