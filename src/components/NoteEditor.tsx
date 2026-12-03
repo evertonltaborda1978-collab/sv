@@ -90,6 +90,7 @@ export interface TableItem {
   nome: string;
   valor: string; // ex: "150", "-100", "-10%", "5%"
   marcado: boolean;
+  bg?: string; // cor de fundo só desta linha da Tabela Manual (padrão: sem cor)
   // Só existe quando a calculadora 🧮 foi usada nesta linha. Digitar o valor direto apaga isto.
   calc?: { historico: { expressao: string; resultado: number }[] };
 }
@@ -99,6 +100,7 @@ export interface TextStyle {
   font?: string; // "default" | "serif" | "mono" | "hand"
   bold?: boolean;
   align?: "left" | "center" | "right";
+  bg?: string; // cor de fundo só deste bloco de texto (use "Dividir aqui" para separar as partes)
 }
 
 export interface ContentBlock {
@@ -158,7 +160,7 @@ function readNoteSelection(): { text: string; canEdit: boolean } | null {
 
 const DARK_TEXT_COLOR_CSS = DARK_TEXT_COLOR_FIXES.map(([rgb, hex, light]) =>
   [".rich-text-editable", ".note-rich-view"]
-    .map((c) => `[data-note-dark="true"] ${c} [style*="${rgb}"], [data-note-dark="true"] ${c} [style*="${hex}" i]`)
+    .map((c) => `[data-note-dark="true"] ${c}:not([data-bloco-cor]) [style*="${rgb}"], [data-note-dark="true"] ${c}:not([data-bloco-cor]) [style*="${hex}" i]`)
     .join(", ") + ` { color: ${light} !important; }`
 ).join(" ");
 
@@ -1989,6 +1991,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   const [sizeMenu, setSizeMenu] = useState<{ top: number; left: number } | null>(null);
   // Menu do pincel da Tabela Manual (cor da caixa e da letra): qual tabela e onde abrir na tela
   const [tableBrush, setTableBrush] = useState<{ idx: number; top: number; left: number } | null>(null);
+  // Tela estreita (iPhone pequeno): os botões encurtam o nome para caber numa linha só
+  const telaPequena = typeof window !== "undefined" && window.innerWidth < 350;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   // Fechou a nota no meio do "cortar ao adicionar": descarta a fila
   useEffect(() => {
@@ -3397,11 +3401,33 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     });
   };
 
-  const updateTableStyle = (blockIdx: number, updates: { tableBg?: string; tableText?: string }) => {
+  const updateTableStyle = (
+    blockIdx: number,
+    updates: { tableBg?: string; tableText?: string },
+    opts?: { limparLinhas?: boolean },
+  ) => {
     setBlocks((prev) => {
       const next = [...prev];
-      if (next[blockIdx]?.type === "table") {
-        next[blockIdx] = { ...next[blockIdx], ...updates };
+      const b = next[blockIdx];
+      if (b?.type === "table") {
+        next[blockIdx] = {
+          ...b,
+          ...updates,
+          ...(opts?.limparLinhas && b.tableItems ? { tableItems: b.tableItems.map((it) => ({ ...it, bg: undefined })) } : {}),
+        };
+      }
+      pushHistory(next);
+      return next;
+    });
+  };
+
+  // Pinta TODAS as linhas da tabela com a mesma cor (ou tira a cor de todas)
+  const updateTableRowsBg = (blockIdx: number, bg: string | undefined) => {
+    setBlocks((prev) => {
+      const next = [...prev];
+      const b = next[blockIdx];
+      if (b?.type === "table" && b.tableItems) {
+        next[blockIdx] = { ...b, tableItems: b.tableItems.map((it) => ({ ...it, bg })) };
       }
       pushHistory(next);
       return next;
@@ -4101,7 +4127,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
         onInteractOutside={(e) => e.preventDefault()}
       >
         <DialogTitle className="sr-only">Editor de Nota</DialogTitle>
-        <style>{`.rich-text-editable[data-empty="true"]:before { content: attr(data-placeholder); color: ${placeholderColor}; pointer-events: none; } .rich-text-editable::selection, .rich-text-editable ::selection { background-color: transparent; } [data-note-dark="true"] .rich-text-editable [style*="26, 26, 46"], [data-note-dark="true"] .rich-text-editable [style*="#1a1a2e" i], [data-note-dark="true"] .note-rich-view [style*="26, 26, 46"], [data-note-dark="true"] .note-rich-view [style*="#1a1a2e" i] { color: ${textColor} !important; } ${DARK_TEXT_COLOR_CSS} @keyframes nbCaret{0%,49%{opacity:1}50%,100%{opacity:0}}`}</style>
+        <style>{`.rich-text-editable[data-empty="true"]:before { content: attr(data-placeholder); color: ${placeholderColor}; pointer-events: none; } .rich-text-editable::selection, .rich-text-editable ::selection { background-color: transparent; } [data-note-dark="true"] .rich-text-editable:not([data-bloco-cor]) [style*="26, 26, 46"], [data-note-dark="true"] .rich-text-editable:not([data-bloco-cor]) [style*="#1a1a2e" i], [data-note-dark="true"] .note-rich-view:not([data-bloco-cor]) [style*="26, 26, 46"], [data-note-dark="true"] .note-rich-view:not([data-bloco-cor]) [style*="#1a1a2e" i] { color: ${textColor} !important; } ${DARK_TEXT_COLOR_CSS} @keyframes nbCaret{0%,49%{opacity:1}50%,100%{opacity:0}}`}</style>
         {/* ── NOTEPAD CONTAINER ── */}
         <div
           className="flex flex-col"
@@ -4338,13 +4364,13 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
 
           {/* ── Sub-header — escondido atrás do "•••" ── */}
           {showMoreMenu && (
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-3 py-1.5 text-[13px] shrink-0" style={{ color: theme.textMuted, transition: "color 0.3s ease" }}>
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 px-3 py-1.5 text-[13px] shrink-0" style={{ color: theme.textMuted, transition: "color 0.3s ease" }}>
             {isListening && (
               <span className="font-semibold text-red-500 animate-pulse whitespace-nowrap shrink-0 w-full text-center">
                 🎤 {activeFieldRef.current === "title" ? "Ditando no título" : "Ditando no conteúdo"}
               </span>
             )}
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 onClick={(e) => {
                   if (sizeMenu) { setSizeMenu(null); return; }
@@ -4355,7 +4381,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 aria-label="Tamanho da letra"
                 aria-expanded={!!sizeMenu}
                 style={{
-                  height: 34, borderRadius: 8, padding: "0 10px", flexShrink: 0,
+                  height: 32, borderRadius: 8, padding: "0 10px", flexShrink: 0,
                   background: sizeMenu ? theme.borderAccent : "transparent",
                   border: `1px solid ${theme.borderAccent}`,
                   color: sizeMenu ? (isDark ? "#1A1A2E" : "#fff") : theme.textMuted,
@@ -4403,13 +4429,13 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
 
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
 
               <button
                 onClick={toggleHighContrast}
                 title="Alto contraste"
                 style={{
-                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+                  width: 32, height: 32, borderRadius: 8, flexShrink: 0,
                   background: highContrast ? theme.borderAccent : "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: highContrast ? (isDark ? "#1A1A2E" : "#fff") : theme.textMuted,
@@ -4423,7 +4449,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 onClick={toggleReadAloud}
                 title="Ouvir a nota em voz alta"
                 style={{
-                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+                  width: 32, height: 32, borderRadius: 8, flexShrink: 0,
                   background: isSpeaking ? theme.borderAccent : "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: isSpeaking ? (isDark ? "#1A1A2E" : "#fff") : theme.textMuted,
@@ -4437,7 +4463,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 onClick={() => setReadingMode(true)}
                 title="Modo de leitura simplificado"
                 style={{
-                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+                  width: 32, height: 32, borderRadius: 8, flexShrink: 0,
                   background: "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: theme.textMuted,
@@ -4454,11 +4480,11 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   onClick={cycleSelMenuPos}
                   title="Onde aparece o menu de copiar e recortar"
                   style={{
-                    height: 34, borderRadius: 8, padding: "0 8px", flexShrink: 0,
+                    height: 32, borderRadius: 8, padding: "0 8px", flexShrink: 0,
                     background: "transparent",
                     border: `0.5px solid ${theme.lines}`,
                     color: theme.textMuted,
-                    fontSize: 12, fontWeight: 700, whiteSpace: "nowrap",
+                    fontSize: 11, fontWeight: 700, whiteSpace: "nowrap",
                   }}
                 >
                   ✂️ {selMenuPos === "top" ? "topo" : selMenuPos === "bottom" ? "rodapé" : "Android"}
@@ -4468,11 +4494,11 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 onClick={toggleAutoHideTop}
                 title="Esconder o painel de cima ao rolar a nota"
                 style={{
-                  height: 34, borderRadius: 8, padding: "0 8px", flexShrink: 0,
+                  height: 32, borderRadius: 8, padding: "0 8px", flexShrink: 0,
                   background: "transparent",
                   border: `0.5px solid ${theme.lines}`,
                   color: theme.textMuted,
-                  fontSize: 12, fontWeight: 700, whiteSpace: "nowrap",
+                  fontSize: 11, fontWeight: 700, whiteSpace: "nowrap",
                 }}
               >
                 ↕ {autoHideTop ? "auto" : "fixo"}
@@ -4623,7 +4649,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
             >
               {/* Fundo da nota — as mesmas cores que ficavam no quadradinho do menu ••• */}
               <div className="flex items-center gap-2 flex-wrap">
-                <span style={{ fontSize: 12, fontWeight: 700, color: theme.textMuted, flexShrink: 0 }}>Fundo</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: theme.textMuted, flexShrink: 0 }}>Fundo da nota</span>
                 {NOTE_COLORS.map((c) => (
                   <button
                     key={c.value}
@@ -4669,6 +4695,35 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                     >
                       <BoldIcon size={16} />
                     </button>
+                  </div>
+
+                  {/* Fundo do bloco: cor de fundo só desta parte do texto. Use "Dividir aqui" para separar as partes. */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span style={{ fontSize: 12, fontWeight: 700, color: theme.textMuted, flexShrink: 0 }}>Fundo do bloco</span>
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applyTextStyle(activeBlockIdx, { bg: undefined })}
+                      title="Bloco sem cor de fundo"
+                      aria-label="Bloco sem cor de fundo"
+                      style={{
+                        width: 28, height: 28, borderRadius: "50%", flexShrink: 0,
+                        background: "linear-gradient(135deg, #fff 44%, #E53935 44%, #E53935 56%, #fff 56%)",
+                        border: !blocks[activeBlockIdx].style?.bg ? "2px solid #1A1A2E" : `2px solid ${theme.lines}`,
+                      }}
+                    />
+                    {TABLE_BOX_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => applyTextStyle(activeBlockIdx, { bg: c })}
+                        title="Cor de fundo deste bloco"
+                        aria-label="Cor de fundo deste bloco"
+                        style={{
+                          width: 28, height: 28, borderRadius: "50%", flexShrink: 0, background: c,
+                          border: blocks[activeBlockIdx].style?.bg === c ? "2px solid #1A1A2E" : `2px solid ${theme.lines}`,
+                        }}
+                      />
+                    ))}
                   </div>
 
                   {/* Linha 2: fonte, alinhamento (parágrafo inteiro) e dividir o bloco no cursor */}
@@ -4801,7 +4856,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           lineHeight: `${editorFontSize * 2}px`,
                           minHeight: `${editorFontSize * 2}px`,
                           fontSize: `${editorFontSize}px`,
-                          color: block.style?.color || (block.content ? textColor : placeholderColor),
+                          color: block.style?.color || (block.content ? (block.style?.bg ? "#1A1A2E" : textColor) : placeholderColor),
+                          ...(block.style?.bg ? { background: block.style.bg, borderRadius: 10, padding: "0 10px" } : {}),
                           fontFamily: FONT_OPTIONS[block.style?.font || "default"].family,
                           fontWeight: block.style?.bold ? 700 : 400,
                           textAlign: block.style?.align || "left",
@@ -4813,9 +4869,9 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                         }}
                       >
                         {consistentHtml(block) ? (
-                          <span className="note-rich-view" dangerouslySetInnerHTML={{ __html: linkifyHtml(sanitizeRichHtml(consistentHtml(block)!)) }} />
+                          <span className="note-rich-view" data-bloco-cor={block.style?.bg ? "1" : undefined} dangerouslySetInnerHTML={{ __html: linkifyHtml(sanitizeRichHtml(consistentHtml(block)!)) }} />
                         ) : block.content ? (
-                          renderTextWithLinks(block.content, block.style?.color || textColor, editorFontSize)
+                          renderTextWithLinks(block.content, block.style?.color || (block.style?.bg ? "#1A1A2E" : textColor), editorFontSize)
                         ) : (
                           idx === 0 && blocks.length === 1 ? "Comece a escrever sua nota..." : ""
                         )}
@@ -4879,13 +4935,15 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                         document.execCommand("insertText", false, text);
                       }}
                       data-empty={!block.content && !block.contentHtml ? "true" : "false"}
+                      data-bloco-cor={block.style?.bg ? "1" : undefined}
                       data-placeholder={idx === 0 && blocks.length === 1 ? "Comece a escrever sua nota..." : ""}
                       className="w-full bg-transparent border-0 outline-none text-base rich-text-editable"
                       style={{
                         lineHeight: `${editorFontSize * 2}px`,
                         minHeight: `${editorFontSize * 2}px`,
                         fontSize: `${editorFontSize}px`,
-                        color: textColor,
+                        color: block.style?.bg ? "#1A1A2E" : textColor,
+                        ...(block.style?.bg ? { background: block.style.bg, borderRadius: 10, padding: "0 10px" } : {}),
                         fontFamily: FONT_OPTIONS[block.style?.font || "default"].family,
                         textAlign: block.style?.align || "left",
                         whiteSpace: "pre-wrap",
@@ -5125,6 +5183,55 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 color: isDark ? "#FFF" : "#1A1A2E",
                               }}
                             >
+                              {(() => {
+                                const ativaItem = block.tableItems?.find((it) => it.id === linhaAtivaId);
+                                return (
+                                  <>
+                                    <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>
+                                      Cor da linha{ativaItem ? `: ${ativaItem.nome.trim() || "sem nome"}` : ""}
+                                    </div>
+                                    {ativaItem ? (
+                                      <>
+                                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                                          <button
+                                            onClick={() => updateTableItem(idx, ativaItem.id, { bg: undefined })}
+                                            aria-label="Linha sem cor"
+                                            title="Linha sem cor"
+                                            style={{
+                                              width: 30, height: 30, borderRadius: "50%",
+                                              background: "linear-gradient(135deg, #fff 44%, #E53935 44%, #E53935 56%, #fff 56%)",
+                                              border: !ativaItem.bg ? "2.5px solid #1A1A2E" : "1.5px solid #BDBDBD",
+                                            }}
+                                          />
+                                          {TABLE_BOX_COLORS.map((c) => (
+                                            <button
+                                              key={c}
+                                              onClick={() => updateTableItem(idx, ativaItem.id, { bg: c })}
+                                              aria-label={`Cor da linha ${c}`}
+                                              style={{
+                                                width: 30, height: 30, borderRadius: "50%", background: c,
+                                                border: ativaItem.bg === c ? "2.5px solid #1A1A2E" : "1.5px solid #BDBDBD",
+                                              }}
+                                            />
+                                          ))}
+                                        </div>
+                                        <button
+                                          onClick={() => updateTableRowsBg(idx, ativaItem.bg)}
+                                          disabled={!ativaItem.bg}
+                                          className="w-full rounded-xl text-sm font-semibold"
+                                          style={{ minHeight: 36, marginBottom: 14, opacity: ativaItem.bg ? 1 : 0.45, background: isDark ? "rgba(255,255,255,0.1)" : "#F3F4F6", color: isDark ? "#FFF" : "#1A1A2E" }}
+                                        >
+                                          Usar essa cor em todas as linhas
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <div style={{ fontSize: 13, opacity: 0.7, marginBottom: 14 }}>
+                                        Toque numa linha da tabela e depois no pincel para escolher a cor dela.
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                              })()}
                               <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>Cor da caixa</div>
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
                                 <button
@@ -5164,7 +5271,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 ))}
                               </div>
                               <button
-                                onClick={() => { updateTableStyle(idx, { tableBg: undefined, tableText: undefined }); setTableBrush(null); }}
+                                onClick={() => { updateTableStyle(idx, { tableBg: undefined, tableText: undefined }, { limparLinhas: true }); setTableBrush(null); }}
                                 className="w-full rounded-xl text-sm font-semibold"
                                 style={{ minHeight: 40, background: isDark ? "rgba(255,255,255,0.1)" : "#F3F4F6", color: isDark ? "#FFF" : "#1A1A2E" }}
                               >
@@ -5195,6 +5302,9 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           // Calculadora e lixeira ficam numa barra com texto, embaixo da linha tocada.
                           const checkSize = 26;
                           return block.tableItems.map((item) => {
+                          // Cores desta linha (sem escolha = visual de sempre)
+                          const rText = item.bg ? (block.tableText || "#1A1A2E") : tText;
+                          const rMuted = item.bg ? "rgba(26,26,46,0.65)" : tMuted;
                           const ehPct = tableValorEhPorcentagem(item.valor);
                           const numero = tableValorParaNumero(item.valor);
                           const calcAberta = calcRow?.blockIdx === idx && calcRow?.itemId === item.id;
@@ -5226,7 +5336,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 display: "flex",
                                 flexDirection: "column",
                                 gap: readOnly ? 0 : 10,
-                                background: tBg ? "rgba(255,255,255,0.62)" : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.025)"),
+                                background: item.bg ? item.bg : (tBg ? "rgba(255,255,255,0.62)" : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.025)")),
                                 border: `1px solid ${!readOnly && (linhaAtivaId === item.id || calcAberta) ? "#2D9E7F" : theme.lines}`,
                                 borderRadius: 14,
                                 boxSizing: "border-box",
@@ -5292,7 +5402,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 tabIndex={readOnly ? -1 : 0}
                                 placeholder="Nome"
                                 className="bg-transparent border-0 outline-none font-medium resize-none overflow-hidden"
-                                style={{ color: tText, opacity: item.marcado ? 1 : 0.6, fontSize: tFont, lineHeight: `${tFont * 1.3}px`, fontFamily: "inherit", flex: "1 1 0%", minWidth: 0 }}
+                                style={{ color: rText, opacity: item.marcado ? 1 : 0.6, fontSize: tFont, lineHeight: `${tFont * 1.3}px`, fontFamily: "inherit", flex: "1 1 0%", minWidth: 0 }}
                               />
                               {/* Calculadora (colada à esquerda do valor, só na linha em edição) + valor + ícone de minimizar (à direita do valor) */}
                               <div style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0, flex: "0 1 auto", maxWidth: "64%" }}>
@@ -5307,7 +5417,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                   aria-expanded={calcAberta}
                                   style={{
                                     width: 30, height: 30, borderRadius: 9, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                                    color: calcAberta ? "#FFF" : tMuted,
+                                    color: calcAberta ? "#FFF" : rMuted,
                                     background: calcAberta ? "#2D9E7F" : (isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)"),
                                   }}
                                 >
@@ -5420,7 +5530,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                   onClick={(e) => { e.stopPropagation(); setCalcMin((prev) => ({ ...prev, [item.id]: prev[item.id] === false })); }}
                                   aria-label={histMinimizado ? "Maximizar a conta" : "Minimizar a conta"}
                                   aria-expanded={!histMinimizado}
-                                  style={{ width: 22, height: 22, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", color: tMuted }}
+                                  style={{ width: 22, height: 22, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", color: rMuted }}
                                 >
                                   {histMinimizado ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
                                 </button>
@@ -5486,7 +5596,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                       enterKeyHint="done"
                                       aria-label="Conta"
                                       style={{
-                                        flex: 1, minWidth: 0, fontSize: tFont, color: tText, background: "transparent",
+                                        flex: 1, minWidth: 0, fontSize: tFont, color: rText, background: "transparent",
                                         border: `1px solid ${theme.lines}`, borderRadius: 8, padding: "6px 8px", outline: "none",
                                         caretColor: "#2D9E7F",
                                         // quebra de linha automática: a conta inteira fica visível
@@ -5511,7 +5621,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                       title="Usar o teclado do app"
                                       style={{
                                         padding: "4px 8px", borderRadius: 8, fontSize: tFont * 0.8, fontWeight: 700,
-                                        color: tText, background: "transparent", border: `1px solid ${theme.lines}`,
+                                        color: rText, background: "transparent", border: `1px solid ${theme.lines}`,
                                       }}
                                     >
                                       Teclado do app
@@ -5523,7 +5633,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                       title="Vírgula automática: digitar 832 vira 8,32"
                                       style={{
                                         padding: "4px 8px", borderRadius: 8, fontSize: tFont * 0.8, fontWeight: 700,
-                                        color: calcVirgulaAuto ? "#FFF" : tText,
+                                        color: calcVirgulaAuto ? "#FFF" : rText,
                                         background: calcVirgulaAuto ? "#2D9E7F" : "transparent",
                                         border: `1px solid ${calcVirgulaAuto ? "#2D9E7F" : theme.lines}`,
                                       }}
@@ -5537,14 +5647,14 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                         onClick={() => inserirOperadorCalc(op)}
                                         style={{
                                           minWidth: 34, padding: "4px 8px", borderRadius: 8, fontSize: tFont * 0.9, fontWeight: 600,
-                                          color: tText, border: `1px solid ${theme.lines}`, background: "transparent",
+                                          color: rText, border: `1px solid ${theme.lines}`, background: "transparent",
                                         }}
                                       >
                                         {op}
                                       </button>
                                     ))}
                                     {previaCalc !== null && (
-                                      <span style={{ marginLeft: "auto", fontSize: tFont * 0.9, fontWeight: 600, color: tMuted }}>
+                                      <span style={{ marginLeft: "auto", fontSize: tFont * 0.9, fontWeight: 600, color: rMuted }}>
                                         = {formatarMoedaBRL(previaCalc)}
                                       </span>
                                     )}
@@ -5552,7 +5662,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                   ) : (
                                     <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
                                       {previaCalc !== null && (
-                                        <div style={{ fontSize: tFont * 0.9, fontWeight: 600, color: tMuted }}>
+                                        <div style={{ fontSize: tFont * 0.9, fontWeight: 600, color: rMuted }}>
                                           = {formatarMoedaBRL(previaCalc)}
                                         </div>
                                       )}
@@ -5577,7 +5687,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                     const origem = historicoCalc.length - 1 - hi;
                                     const conteudo = <>{h.expressao} = <strong>{formatarMoedaBRL(h.resultado)}</strong></>;
                                     return readOnly ? (
-                                      <div key={hi} style={{ color: tText, opacity: 0.8, overflowWrap: "anywhere" }}>{conteudo}</div>
+                                      <div key={hi} style={{ color: rText, opacity: 0.8, overflowWrap: "anywhere" }}>{conteudo}</div>
                                     ) : (
                                       <button
                                         key={hi}
@@ -5585,11 +5695,11 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                         aria-label="Editar esta conta"
                                         style={{
                                           display: "flex", width: "100%", alignItems: "center", justifyContent: "space-between",
-                                          gap: 8, textAlign: "left", padding: "3px 0", color: tText, opacity: 0.85, overflowWrap: "anywhere",
+                                          gap: 8, textAlign: "left", padding: "3px 0", color: rText, opacity: 0.85, overflowWrap: "anywhere",
                                         }}
                                       >
                                         <span style={{ minWidth: 0 }}>{conteudo}</span>
-                                        <Pencil size={Math.min(tFont * 0.75, 14)} style={{ flexShrink: 0, color: tMuted }} />
+                                        <Pencil size={Math.min(tFont * 0.75, 14)} style={{ flexShrink: 0, color: rMuted }} />
                                       </button>
                                     );
                                   })}
@@ -5839,7 +5949,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   style={{ background: "transparent", border: `1px solid ${theme.lines}`, color: textColor }}
                   title="Modo de leitura limpo"
                 >
-                  📖 Leitura Limpa
+                  📖 Leitura{telaPequena ? "" : " Limpa"}
                 </button>
                 </div>
                 <div style={{ justifySelf: "center", display: "flex", alignItems: "center", gap: 8 }}>
