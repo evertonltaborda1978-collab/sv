@@ -121,7 +121,19 @@ export interface ContentBlock {
 export const TEXT_COLORS = ["#1A1A2E", "#E53935", "#2D9E7F", "#1E88E5", "#F9A825", "#8E24AA", "#546E7A", "#D81B60", "#EF6C00", "#43A047", "#00ACC1", "#6D4C41"];
 
 // Cores de fundo da caixa da Tabela Manual (tons suaves, para a letra escura continuar legível)
-export const TABLE_BOX_COLORS = ["#FCEBEB", "#F4C0D1", "#F5C4B3", "#FAC775", "#EAF3DE", "#C0DD97", "#9FE1CB", "#B5D4F4", "#CECBF6", "#E5E4DC"];
+export const TABLE_BOX_COLORS = [
+  "#FCEBEB", "#F4C0D1", "#F5C4B3", "#FAC775", "#EAF3DE", "#C0DD97", "#9FE1CB", "#B5D4F4", "#CECBF6", "#E5E4DC",
+  "#FFADAD", "#FFD6A5", "#FFF3B0", "#CAFFBF", "#D4F1F4", "#BDE0FE", "#E8D5F5", "#D9D9D9",
+];
+
+// Letra que combina com um fundo qualquer: escura em fundo claro, branca em fundo escuro (vale também para as cores escolhidas pelo "+")
+export function corTextoSobre(hex?: string): string {
+  const m = hex && /^#([0-9a-fA-F]{6})$/.exec(hex);
+  if (!m) return "#1A1A2E";
+  const n = parseInt(m[1], 16);
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.55 ? "#1A1A2E" : "#FFFFFF";
+}
 
 // No modo noturno, as cores escuras do texto (vermelho, verde, azul, roxo, cinza) ficam apagadas
 // no fundo escuro. Aqui cada uma ganha uma versão mais clara, só na exibição: a cor salva na nota
@@ -1993,6 +2005,32 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   const [tableBrush, setTableBrush] = useState<{ idx: number; itemId?: string; top: number; left: number } | null>(null);
   // Tela estreita (iPhone pequeno): os botões encurtam o nome para caber numa linha só
   const telaPequena = typeof window !== "undefined" && window.innerWidth < 350;
+
+  // Botão "+" colorido: abre o seletor de cores do aparelho, para escolher QUALQUER cor.
+  const corLivre = (atual: string | undefined, aoEscolher: (cor: string) => void, tamanho = 30) => (
+    <label
+      title="Escolher outra cor"
+      aria-label="Escolher outra cor"
+      style={{
+        position: "relative", width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, overflow: "hidden",
+        display: "flex", alignItems: "center", justifyContent: "center", border: "1.5px solid #9CA3AF",
+        background: "conic-gradient(#f87171, #fbbf24, #a3e635, #34d399, #38bdf8, #a78bfa, #f472b6, #f87171)",
+      }}
+    >
+      <Plus size={Math.round(tamanho * 0.55)} color="#FFFFFF" strokeWidth={3} style={{ pointerEvents: "none", filter: "drop-shadow(0 0 2px rgba(0,0,0,0.7))" }} />
+      <input
+        type="color"
+        value={atual && /^#[0-9a-fA-F]{6}$/.test(atual) ? atual : "#FFFFFF"}
+        onChange={(e) => aoEscolher(e.target.value)}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer" }}
+      />
+    </label>
+  );
+  // Mostra, selecionada, a cor escolhida pelo "+" (que não está entre as cores prontas)
+  const corPersonalizada = (atual: string | undefined, prontas: string[], tamanho = 30) =>
+    atual && !prontas.includes(atual) ? (
+      <span aria-hidden style={{ width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, background: atual, border: "2.5px solid #1A1A2E" }} />
+    ) : null;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   // Fechou a nota no meio do "cortar ao adicionar": descarta a fila
   useEffect(() => {
@@ -4727,6 +4765,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                         }}
                       />
                     ))}
+                    {corPersonalizada(blocks[activeBlockIdx].style?.bg, TABLE_BOX_COLORS, 28)}
+                    {corLivre(blocks[activeBlockIdx].style?.bg, (c) => applyTextStyle(activeBlockIdx, { bg: c }), 28)}
                   </div>
 
                   {/* Linha 2: fonte, alinhamento (parágrafo inteiro) e dividir o bloco no cursor */}
@@ -4859,7 +4899,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           lineHeight: `${editorFontSize * 2}px`,
                           minHeight: `${editorFontSize * 2}px`,
                           fontSize: `${editorFontSize}px`,
-                          color: block.style?.color || (block.content ? (block.style?.bg ? "#1A1A2E" : textColor) : placeholderColor),
+                          color: block.style?.color || (block.content ? (block.style?.bg ? corTextoSobre(block.style.bg) : textColor) : placeholderColor),
                           ...(block.style?.bg ? { background: block.style.bg, borderRadius: 10, padding: "0 10px" } : {}),
                           fontFamily: FONT_OPTIONS[block.style?.font || "default"].family,
                           fontWeight: block.style?.bold ? 700 : 400,
@@ -4874,7 +4914,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                         {consistentHtml(block) ? (
                           <span className="note-rich-view" data-bloco-cor={block.style?.bg ? "1" : undefined} dangerouslySetInnerHTML={{ __html: linkifyHtml(sanitizeRichHtml(consistentHtml(block)!)) }} />
                         ) : block.content ? (
-                          renderTextWithLinks(block.content, block.style?.color || (block.style?.bg ? "#1A1A2E" : textColor), editorFontSize)
+                          renderTextWithLinks(block.content, block.style?.color || (block.style?.bg ? corTextoSobre(block.style.bg) : textColor), editorFontSize)
                         ) : (
                           idx === 0 && blocks.length === 1 ? "Comece a escrever sua nota..." : ""
                         )}
@@ -4945,7 +4985,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                         lineHeight: `${editorFontSize * 2}px`,
                         minHeight: `${editorFontSize * 2}px`,
                         fontSize: `${editorFontSize}px`,
-                        color: block.style?.bg ? "#1A1A2E" : textColor,
+                        color: block.style?.bg ? corTextoSobre(block.style.bg) : textColor,
                         ...(block.style?.bg ? { background: block.style.bg, borderRadius: 10, padding: "0 10px" } : {}),
                         fontFamily: FONT_OPTIONS[block.style?.font || "default"].family,
                         textAlign: block.style?.align || "left",
@@ -5145,8 +5185,9 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   const tFont = editorFontSize; // tamanho base — segue o mesmo ajuste A/A+/A++ do resto da nota
                   // Cores escolhidas no pincel da tabela (sem escolha = visual de sempre)
                   const tBg = block.tableBg;
-                  const tText = block.tableText || (tBg ? "#1A1A2E" : textColor);
-                  const tMuted = tBg ? "rgba(26,26,46,0.65)" : theme.textMuted;
+                  const tBgEscuro = !!tBg && corTextoSobre(tBg) === "#FFFFFF";
+                  const tText = block.tableText || (tBg ? corTextoSobre(tBg) : textColor);
+                  const tMuted = tBg ? (tBgEscuro ? "rgba(255,255,255,0.75)" : "rgba(26,26,46,0.65)") : theme.textMuted;
                   return (
                     <div
                       key={`table-${idx}`}
@@ -5218,6 +5259,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                               }}
                                             />
                                           ))}
+                                          {corPersonalizada(ativaItem.bg, TABLE_BOX_COLORS)}
+                                          {corLivre(ativaItem.bg, (c) => updateTableItem(idx, ativaItem.id, { bg: c }))}
                                         </div>
                                         <button
                                           onClick={() => updateTableRowsBg(idx, ativaItem.bg)}
@@ -5261,6 +5304,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                     }}
                                   />
                                 ))}
+                                {corPersonalizada(block.tableBg, TABLE_BOX_COLORS)}
+                                {corLivre(block.tableBg, (c) => updateTableStyle(idx, { tableBg: c }))}
                               </div>
                               <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>Cor da letra</div>
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
@@ -5275,6 +5320,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                     }}
                                   />
                                 ))}
+                                {corPersonalizada(block.tableText, TEXT_COLORS)}
+                                {corLivre(block.tableText, (c) => updateTableStyle(idx, { tableText: c }))}
                               </div>
                               <button
                                 onClick={() => { updateTableStyle(idx, { tableBg: undefined, tableText: undefined }, { limparLinhas: true }); setTableBrush(null); }}
@@ -5318,8 +5365,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           const checkSize = 26;
                           return block.tableItems.map((item) => {
                           // Cores desta linha (sem escolha = visual de sempre)
-                          const rText = item.bg ? (block.tableText || "#1A1A2E") : tText;
-                          const rMuted = item.bg ? "rgba(26,26,46,0.65)" : tMuted;
+                          const rText = item.bg ? (block.tableText || corTextoSobre(item.bg)) : tText;
+                          const rMuted = item.bg ? (corTextoSobre(item.bg) === "#FFFFFF" ? "rgba(255,255,255,0.75)" : "rgba(26,26,46,0.65)") : tMuted;
                           const ehPct = tableValorEhPorcentagem(item.valor);
                           const numero = tableValorParaNumero(item.valor);
                           const calcAberta = calcRow?.blockIdx === idx && calcRow?.itemId === item.id;
@@ -5352,7 +5399,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 flexDirection: "column",
                                 gap: readOnly ? 0 : 10,
                                 position: "relative",
-                                background: item.bg ? item.bg : (tBg ? "rgba(255,255,255,0.62)" : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.025)")),
+                                background: item.bg ? item.bg : (tBg ? (tBgEscuro ? "rgba(0,0,0,0.25)" : "rgba(255,255,255,0.62)") : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.025)")),
                                 border: `1px solid ${!readOnly && (linhaAtivaId === item.id || calcAberta) ? "#2D9E7F" : theme.lines}`,
                                 borderRadius: 14,
                                 boxSizing: "border-box",
