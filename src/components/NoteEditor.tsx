@@ -5356,8 +5356,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 maxWidth: "100%",
                               }}
                             >
-                              {/* Lápis no cantinho esquerdo de cima da linha: cor só desta linha (aparece na linha em edição) */}
-                              {ativa && (
+                              {/* Lápis no cantinho esquerdo de cima de CADA linha: cor só desta linha (aparece ao editar; some no modo visualização) */}
+                              {!readOnly && (
                                 <button
                                   onMouseDown={(e) => e.preventDefault()}
                                   onClick={(e) => {
