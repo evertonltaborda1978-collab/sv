@@ -1990,7 +1990,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // Menu de tamanho da letra (botão "A" da linha de ferramentas): guarda onde abrir na tela
   const [sizeMenu, setSizeMenu] = useState<{ top: number; left: number } | null>(null);
   // Menu do pincel da Tabela Manual (cor da caixa e da letra): qual tabela e onde abrir na tela
-  const [tableBrush, setTableBrush] = useState<{ idx: number; top: number; left: number } | null>(null);
+  const [tableBrush, setTableBrush] = useState<{ idx: number; itemId?: string; top: number; left: number } | null>(null);
   // Tela estreita (iPhone pequeno): os botões encurtam o nome para caber numa linha só
   const telaPequena = typeof window !== "undefined" && window.innerWidth < 350;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -5178,13 +5178,14 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                             <div
                               style={{
                                 position: "fixed", top: tableBrush.top, left: tableBrush.left, zIndex: 95, width: 268,
+                                maxHeight: Math.max(160, window.innerHeight - tableBrush.top - 12), overflowY: "auto",
                                 background: isDark ? "#2F2F2F" : "#FFFFFF", borderRadius: 16, padding: 12,
                                 boxShadow: "0 8px 28px rgba(0,0,0,0.25)",
                                 color: isDark ? "#FFF" : "#1A1A2E",
                               }}
                             >
                               {(() => {
-                                const ativaItem = block.tableItems?.find((it) => it.id === linhaAtivaId);
+                                const ativaItem = block.tableItems?.find((it) => it.id === (tableBrush.itemId ?? linhaAtivaId));
                                 return (
                                   <>
                                     <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>
@@ -5232,6 +5233,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                   </>
                                 );
                               })()}
+                              {!tableBrush.itemId && (
+                              <>
                               <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>Cor da caixa</div>
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
                                 <button
@@ -5276,6 +5279,15 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 style={{ minHeight: 40, background: isDark ? "rgba(255,255,255,0.1)" : "#F3F4F6", color: isDark ? "#FFF" : "#1A1A2E" }}
                               >
                                 Voltar ao padrão
+                              </button>
+                              </>
+                              )}
+                              <button
+                                onClick={() => setTableBrush(null)}
+                                className="w-full rounded-xl text-sm font-bold"
+                                style={{ minHeight: 44, marginTop: 10, background: "#2D9E7F", color: "#FFF" }}
+                              >
+                                Pronto
                               </button>
                             </div>
                           </>,
@@ -5336,6 +5348,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 display: "flex",
                                 flexDirection: "column",
                                 gap: readOnly ? 0 : 10,
+                                position: "relative",
                                 background: item.bg ? item.bg : (tBg ? "rgba(255,255,255,0.62)" : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.025)")),
                                 border: `1px solid ${!readOnly && (linhaAtivaId === item.id || calcAberta) ? "#2D9E7F" : theme.lines}`,
                                 borderRadius: 14,
@@ -5343,6 +5356,36 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 maxWidth: "100%",
                               }}
                             >
+                              {/* Lápis no cantinho esquerdo de cima da linha: cor só desta linha (aparece na linha em edição) */}
+                              {ativa && (
+                                <button
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (tableBrush?.idx === idx && tableBrush.itemId === item.id) { setTableBrush(null); return; }
+                                    const r = e.currentTarget.getBoundingClientRect();
+                                    const alturaMenu = 330;
+                                    const top = r.bottom + 6 + alturaMenu > window.innerHeight ? Math.max(8, r.top - alturaMenu - 6) : r.bottom + 6;
+                                    setTableBrush({ idx, itemId: item.id, top, left: Math.max(8, Math.min(r.left, window.innerWidth - 276)) });
+                                  }}
+                                  aria-label="Cor desta linha"
+                                  title="Cor desta linha"
+                                  style={{
+                                    position: "absolute", top: -16, left: 4, width: 28, height: 28, zIndex: 3,
+                                    display: "flex", alignItems: "center", justifyContent: "center", background: "transparent",
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: 22, height: 22, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center",
+                                      background: item.bg || "#FFFFFF", color: "#1A1A2E",
+                                      border: `1.5px solid ${theme.borderAccent}`, boxShadow: "0 1px 4px rgba(0,0,0,0.2)",
+                                    }}
+                                  >
+                                    <Pencil size={12} />
+                                  </span>
+                                </button>
+                              )}
                               {/* Linha principal (flexbox): ✓ | nome (flex-1) | 🧮 + valor | 🗑 */}
                               <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", minWidth: 0 }}>
                               <button
