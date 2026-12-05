@@ -6,11 +6,13 @@ import { Input } from "@/components/ui/input";
 import { MoonPhaseWidget } from "@/components/MoonPhaseWidget";
 import { useToast } from "@/hooks/use-toast";
 import { useBiometricAuth } from "@/hooks/useBiometricAuth";
+import { isNative } from "@/lib/native";
+import { isWebFaceIdAvailable, getWebFaceId, saveWebFaceId, clearWebFaceId, createWebFaceCredential, verifyWebFaceId, readSavedSessionEmail } from "@/lib/webFaceId";
 import { useVersionCheck } from "@/hooks/useVersionCheck";
 import { APP_VERSION, VERSION_HISTORY, forceUpdateApp } from "@/lib/appVersion";
 import PixSupport from "@/components/PixSupport";
 import { ADMIN_WHATSAPP, APP_NAME, BLOCK_MESSAGES, activateLicense, checkKey, formatPhoneBR, getMyLicense, isValidPhoneBR, registerDevice, requestLicense, whatsappLink } from "@/lib/license";
-import { Mail, Lock, User, Eye, EyeOff, Fingerprint, HelpCircle, X, RotateCcw, KeyRound, Phone } from "lucide-react";
+import { Mail, Lock, User, Eye, EyeOff, Fingerprint, ScanFace, HelpCircle, X, RotateCcw, KeyRound, Phone } from "lucide-react";
 
 // Alguns erros vêm crus e técnicos direto do navegador (ex: "Failed to
 // fetch", quando não tem internet de verdade pra completar o login no
@@ -56,6 +58,21 @@ export default function Auth() {
   const { toast } = useToast();
   const { restoreSession } = useAuth();
   const { biometricEnabled, biometricAvailable, enableBiometric, disableBiometric, biometricLogin, storedEmail } = useBiometricAuth();
+
+  // Face ID / digital no navegador (iPhone, Safari): só fora do aplicativo instalado (lá já existe a biometria própria)
+  const [webFaceAvailable, setWebFaceAvailable] = useState(false);
+  const [webFace, setWebFace] = useState<{ id: string; email: string } | null>(() => (isNative() ? null : getWebFaceId()));
+  const [wantWebFace, setWantWebFace] = useState(true);
+  useEffect(() => {
+    if (isNative()) return;
+    let cancelled = false;
+    isWebFaceIdAvailable().then((ok) => {
+      if (!cancelled) setWebFaceAvailable(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const { notice: updateNotice } = useVersionCheck();
 
   // Aviso de atualização já na tela de login, sem precisar entrar com email/senha
@@ -120,6 +137,17 @@ export default function Auth() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Face ID (iPhone/navegador): a chave precisa ser criada AQUI, direto do toque em "Entrar" — o Safari não
+    // deixa criar depois de esperar a internet. Só é guardada se o login der certo (mais abaixo).
+    let novaChaveFace: string | null = null;
+    if (mode === "login" && !forgotPassword && !isNative() && webFaceAvailable && !webFace && wantWebFace && email.trim()) {
+      novaChaveFace = await createWebFaceCredential(email.trim());
+      if (!novaChaveFace) {
+        toast({ title: "Face ID não ativado", description: "Tudo bem: você entra com a senha e pode tentar de novo no próximo acesso." });
+      }
+    }
+
     setLoading(true);
 
     try {
@@ -216,6 +244,11 @@ export default function Auth() {
       }
       await registerDevice();
       await offerBiometric();
+      if (novaChaveFace) {
+        saveWebFaceId({ id: novaChaveFace, email: email.trim().toLowerCase() });
+        setWebFace(getWebFaceId());
+        toast({ title: "Face ID ativado!", description: "No próximo acesso, toque em Entrar com Face ID." });
+      }
     } catch (error: any) {
       toast({
         title: "Erro",
@@ -239,6 +272,31 @@ export default function Auth() {
       if (!restored) {
         toast({ title: "Erro", description: friendlyAuthError(result.error), variant: "destructive" });
       }
+    }
+    setLoading(false);
+  };
+
+  // Entrar com Face ID no navegador: o iPhone reconhece o rosto e o app reaproveita a sessão guardada
+  const handleWebFaceLogin = async () => {
+    if (!webFace) return;
+    setLoading(true);
+    const result = await verifyWebFaceId(webFace.id);
+    if (result === "ok") {
+      const savedEmail = readSavedSessionEmail();
+      if (!savedEmail || savedEmail !== webFace.email) {
+        clearWebFaceId();
+        setWebFace(null);
+        toast({ title: "Entre com e-mail e senha", description: "A sessão guardada neste aparelho venceu. Depois de entrar, o Face ID pode ser ativado de novo." });
+      } else {
+        const restored = await restoreSession();
+        if (!restored) {
+          toast({ title: "Entre com e-mail e senha", description: "Não consegui reabrir a sessão guardada.", variant: "destructive" });
+        }
+      }
+    } else if (result === "cancelled") {
+      toast({ title: "Face ID não reconhecido", description: "Tente de novo ou entre com e-mail e senha." });
+    } else {
+      toast({ title: "Face ID indisponível agora", description: "Entre com e-mail e senha.", variant: "destructive" });
     }
     setLoading(false);
   };
@@ -304,6 +362,41 @@ export default function Auth() {
                 onClick={() => {
                   disableBiometric();
                   toast({ title: "Biometria desativada", description: "Entre com email e senha — ela será oferecida de novo depois." });
+                }}
+                className="underline hover:text-foreground"
+              >
+                Desativar
+              </button>
+            </p>
+            <div className="flex items-center gap-2">
+              <div className="flex-1 h-px bg-border" />
+              <span className="text-xs text-muted-foreground">ou use email</span>
+              <div className="flex-1 h-px bg-border" />
+            </div>
+          </div>
+        )}
+
+        {/* Face ID / digital no navegador (iPhone) */}
+        {isLogin && !isNative() && webFace && (
+          <div className="space-y-2">
+            <Button
+              onClick={handleWebFaceLogin}
+              disabled={loading}
+              className="w-full gap-2"
+              variant="outline"
+              style={{ borderColor: "#C8E6C9", background: "#F0FFF4" }}
+            >
+              <ScanFace size={20} style={{ color: "#4CAF50" }} />
+              <span style={{ color: "#2E7D32" }}>{loading ? "Autenticando..." : `Entrar com Face ID (${webFace.email})`}</span>
+            </Button>
+            <p className="text-center text-[11px] text-muted-foreground">
+              Face ID não funcionando?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  clearWebFaceId();
+                  setWebFace(null);
+                  toast({ title: "Face ID desativado", description: "Entre com e-mail e senha — ele será oferecido de novo." });
                 }}
                 className="underline hover:text-foreground"
               >
@@ -463,6 +556,17 @@ export default function Auth() {
                 <p className="text-[11px] -mt-2" style={{ color: "#E53935" }}>As senhas não são iguais</p>
               )}
             </>
+          )}
+          {isLogin && !forgotPassword && !isNative() && webFaceAvailable && !webFace && (
+            <label className="flex items-start gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={wantWebFace}
+                onChange={(e) => setWantWebFace(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>Ativar o Face ID neste aparelho, para entrar mais rápido (ao tocar em Entrar, o aparelho vai pedir o Face ID)</span>
+            </label>
           )}
           {isLogin && !forgotPassword && (
             <div className="text-right">
