@@ -5984,40 +5984,40 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
             >
               {(() => {
                 const base: React.CSSProperties = {
-                  height: 46, borderRadius: 12, fontSize: 21, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "center",
+                  height: 54, borderRadius: 14, fontSize: 24, fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "center",
                   userSelect: "none", WebkitUserSelect: "none", touchAction: "manipulation",
                 };
                 const num: React.CSSProperties = { ...base, color: textColor, background: isDark ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.8)" };
                 const fn: React.CSSProperties = { ...base, color: textColor, background: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)" };
-                const op: React.CSSProperties = { ...base, fontSize: 24, color: "#2D9E7F", background: isDark ? "rgba(76,175,80,0.16)" : "rgba(45,158,127,0.14)" };
-                const prox: React.CSSProperties = { ...base, fontSize: 15, gap: 2, color: "#FFF", background: "#2D9E7F" };
+                const op: React.CSSProperties = { ...base, fontSize: 26, color: "#2D9E7F", background: isDark ? "rgba(76,175,80,0.16)" : "rgba(45,158,127,0.14)" };
+                const prox: React.CSSProperties = { ...base, fontSize: 18, gap: 4, color: "#FFF", background: "#2D9E7F" };
                 const K = (key: string, label: React.ReactNode, style: React.CSSProperties, onPress: () => void, aria: string) => (
                   <button key={key} type="button" aria-label={aria} style={style} onMouseDown={(e) => e.preventDefault()} onClick={onPress}>
                     {label}
                   </button>
                 );
                 return (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
-                    {K("c", "C", fn, tecladoLimpar, "Limpar")}
-                    {K("bk", <BackspaceIcon size={22} />, fn, tecladoApagar, "Apagar")}
-                    {K("pct", "%", fn, tecladoPercent, "Porcentagem")}
-                    {K("div", "÷", op, () => inserirOperadorCalc("÷"), "Dividir")}
-                    {K("7", "7", num, () => tecladoDigito("7"), "7")}
-                    {K("8", "8", num, () => tecladoDigito("8"), "8")}
-                    {K("9", "9", num, () => tecladoDigito("9"), "9")}
-                    {K("mul", "×", op, () => inserirOperadorCalc("×"), "Multiplicar")}
-                    {K("4", "4", num, () => tecladoDigito("4"), "4")}
-                    {K("5", "5", num, () => tecladoDigito("5"), "5")}
-                    {K("6", "6", num, () => tecladoDigito("6"), "6")}
-                    {K("sub", "−", op, () => inserirOperadorCalc("−"), "Subtrair")}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 7 }}>
+                    {/* Teclado estilo banco (v5.95): números em 3 colunas, contas na coluna da direita, Próximo grande embaixo */}
                     {K("1", "1", num, () => tecladoDigito("1"), "1")}
                     {K("2", "2", num, () => tecladoDigito("2"), "2")}
                     {K("3", "3", num, () => tecladoDigito("3"), "3")}
-                    {K("add", "+", op, () => inserirOperadorCalc("+"), "Somar")}
+                    {K("div", "÷", op, () => inserirOperadorCalc("÷"), "Dividir")}
+                    {K("4", "4", num, () => tecladoDigito("4"), "4")}
+                    {K("5", "5", num, () => tecladoDigito("5"), "5")}
+                    {K("6", "6", num, () => tecladoDigito("6"), "6")}
+                    {K("mul", "×", op, () => inserirOperadorCalc("×"), "Multiplicar")}
+                    {K("7", "7", num, () => tecladoDigito("7"), "7")}
+                    {K("8", "8", num, () => tecladoDigito("8"), "8")}
+                    {K("9", "9", num, () => tecladoDigito("9"), "9")}
+                    {K("sub", "−", op, () => inserirOperadorCalc("−"), "Subtrair")}
                     {K("vg", ",", num, () => tecladoSeparador(","), "Vírgula")}
                     {K("0", "0", num, () => tecladoDigito("0"), "0")}
-                    {K("pt", ".", num, () => tecladoSeparador("."), "Ponto")}
-                    {K("nx", <>Próximo<ChevronRight size={18} /></>, prox, tecladoProximo, "Lançar e ir para a próxima linha")}
+                    {K("bk", <BackspaceIcon size={26} />, fn, tecladoApagar, "Apagar")}
+                    {K("add", "+", op, () => inserirOperadorCalc("+"), "Somar")}
+                    {K("c", "C", fn, tecladoLimpar, "Limpar")}
+                    {K("pct", "%", fn, tecladoPercent, "Porcentagem")}
+                    {K("nx", <>Próximo<ChevronRight size={22} /></>, { ...prox, gridColumn: "span 2" }, tecladoProximo, "Lançar e ir para a próxima linha")}
                   </div>
                 );
               })()}
