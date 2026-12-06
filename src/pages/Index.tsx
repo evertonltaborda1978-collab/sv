@@ -5,6 +5,7 @@ import PendingLicenseAlert from "@/components/PendingLicenseAlert";
 import { BottomNav } from "@/components/BottomNav";
 import { NotesView } from "@/components/NotesView";
 import { SnoozeAlert } from "@/components/SnoozeAlert";
+import { MonthEventsPopup } from "@/components/MonthEventsPopup";
 import { DeviceLabelModal } from "@/components/local/DeviceLabelModal";
 
 // Carregadas só quando a aba é aberta pela primeira vez (em vez de tudo de
@@ -768,6 +769,16 @@ const Index = () => {
         onDismiss={(id) => { dismissAlert(id); dismissReminderAlert(id); dismissMedicationAlert(id); }}
         onSnooze={(id, min) => { snoozeAlert(id, min); snoozeReminderAlert(id, min); snoozeMedicationAlert(id, min); }}
       />
+      {/* Box com os eventos do mês corrente (uma vez por dia, ao entrar no app) */}
+      {permissions.calendar !== false && (
+        <MonthEventsPopup
+          appointments={appointments}
+          userId={user?.id}
+          isOnline={isOnline}
+          blocked={!!(activeAlert || reminderAlert || medicationAlert || showLabelModal || showAdmin)}
+          onOpenAgenda={() => changeTab("calendar")}
+        />
+      )}
       {showLabelModal && currentDevice && (
         <DeviceLabelModal
           deviceId={currentDevice.id}
@@ -780,3 +791,4 @@ const Index = () => {
 };
 
 export default Index;
+
