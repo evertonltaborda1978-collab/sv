@@ -863,9 +863,13 @@ function ImageAnnotator({
   }, [ready, zoom, canvasSize, tool, wrapBox.w, wrapBox.h]);
 
   // ao escolher "Cortar", começa com a foto INTEIRA selecionada; é só puxar as bordas para tirar o que não quer
+  // Corte inteiro (v5.96): o editor abre no corte com o tamanho provisório 300x300; antes, o retângulo era criado
+  // nesse tamanho e NÃO acompanhava o tamanho real da foto quando ela terminava de carregar (ficava um quadradinho
+  // no canto). Agora só cria o retângulo depois da foto pronta e o refaz inteiro sempre que o tamanho da foto muda.
   useEffect(() => {
     if (tool !== "crop") { setCropRect(null); return; }
-    setCropRect((r) => r ?? { x: 0, y: 0, w: canvasSize.w, h: canvasSize.h });
+    if (!ready) return;
+    setCropRect({ x: 0, y: 0, w: canvasSize.w, h: canvasSize.h });
   }, [tool, canvasSize.w, canvasSize.h, ready]);
 
   function startCropDrag(e: React.PointerEvent, mode: string) {
@@ -943,8 +947,9 @@ function ImageAnnotator({
 
   useEffect(() => {
     if (tool !== "straighten") { setQuad(null); setWarpError(false); return; }
+    if (!ready) return; // Corte inteiro (v5.96): só posiciona os cantos depois da foto pronta, com o tamanho real
     const W = canvasSize.w, H = canvasSize.h;
-    setQuad((q) => q ?? [
+    setQuad([
       { x: W * 0.08, y: H * 0.08 }, { x: W * 0.92, y: H * 0.08 },
       { x: W * 0.92, y: H * 0.92 }, { x: W * 0.08, y: H * 0.92 },
     ]);
