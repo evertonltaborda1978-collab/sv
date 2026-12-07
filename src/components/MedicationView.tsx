@@ -1076,14 +1076,14 @@ export function MedicationView() {
     return (
       <div key={`${med.id}|${it.day}|${it.slot}`} style={{
         background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)",
-        borderLeft: `5px solid ${med.color}`, borderRadius: 16, padding: 12, marginBottom: 8,
+        borderLeft: `5px solid ${med.color}`, borderRadius: 14, padding: "9px 10px", marginBottom: 6,
       }}>
         <button onClick={() => setDetailId(med.id)} aria-label={`Detalhes de ${med.name}`}
           style={{ display: "flex", alignItems: "flex-start", gap: 10, width: "100%", textAlign: "left", background: "transparent", border: "none", padding: 0, cursor: "pointer" }}>
-          {medIcon(med, 40)}
+          {medIcon(med, 34)}
           <span style={{ flex: 1, minWidth: 0, fontSize: fs(14), fontWeight: 600, color: "var(--color-text-primary)", ...clamp2 }}>{med.name}</span>
         </button>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 6 }}>
           <div style={{ flex: 1, minWidth: 0, fontSize: fs(12), color: "var(--color-text-secondary)" }}>
             <div>{fmtDose(it.phase.dose)} {unitLabel(it.phase.doseUnit, it.phase.dose)}</div>
             {first && i.dose.kind === "soon" && <div style={{ fontWeight: 600, color: "#B26B00" }}>⏰ Falta {fmtMinutes(i.dose.minutes)}</div>}
@@ -1091,7 +1091,7 @@ export function MedicationView() {
             {i.lowStock && <div style={{ fontWeight: 600, color: "#633806" }}>⚠️ Estoque: {fmtNum(med.stock)}</div>}
           </div>
           <button className={cls} onClick={() => takeSlot(med.id, it.day, it.slot)} aria-label={`Marcar ${med.name} como tomado`}
-            style={{ flexShrink: 0, minWidth: 124, minHeight: 50, padding: "0 16px", borderRadius: 14, border: "none", background: med.color, color: "white", fontSize: fs(15), fontWeight: 700, cursor: "pointer" }}>
+            style={{ flexShrink: 0, minWidth: 116, minHeight: 46, padding: "0 14px", borderRadius: 14, border: "none", background: med.color, color: "white", fontSize: fs(15), fontWeight: 700, cursor: "pointer" }}>
             ✓ Tomar
           </button>
         </div>
@@ -1155,15 +1155,17 @@ export function MedicationView() {
   ];
 
   return (
-    <div className="saude-root">
+    <div className="saude-root" style={{ paddingBottom: tab === "remedios" ? 96 : undefined }}>
       <style>{WHEEL_CSS}</style>
 
-      {/* Abas: Remédios | Atendimentos | tamanho do texto */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+      {/* Abas (topo compacto v5.98): tamanho fixo, não cresce com o Aa */}
+      <div style={{ display: "flex", flexWrap: "nowrap", gap: 6, marginBottom: 10, alignItems: "stretch" }}>
         {tabs.map(({ key, label }) => (
           <button key={key} onClick={() => setTab(key)}
             style={{
-              flex: "1 1 30%", minHeight: 48, borderRadius: 12, cursor: "pointer", fontSize: fs(14), fontWeight: tab === key ? 700 : 500,
+              flex: "1 1 0", minWidth: 0, height: 44, padding: "0 4px", borderRadius: 12, cursor: "pointer",
+              fontSize: tabs.length > 2 ? 12 : 13, fontWeight: tab === key ? 700 : 500,
+              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
               border: tab === key ? "2px solid #1A1A2E" : "1px solid var(--color-border-secondary)",
               background: tab === key ? "#1A1A2E" : "transparent",
               color: tab === key ? "#fff" : "var(--color-text-primary)",
@@ -1172,11 +1174,11 @@ export function MedicationView() {
           </button>
         ))}
         <button onClick={() => setShowSizePanel(v => !v)} aria-label="Tamanho do texto"
-          style={{ minWidth: 48, height: 48, borderRadius: 12, border: showSizePanel ? "2px solid #1A1A2E" : "1px solid var(--color-border-secondary)", background: showSizePanel ? "rgba(26,26,46,0.06)" : "transparent", cursor: "pointer", fontSize: 16, fontWeight: 700, color: "var(--color-text-primary)" }}>
+          style={{ flex: "0 0 40px", width: 40, height: 44, padding: 0, borderRadius: 12, border: showSizePanel ? "2px solid #1A1A2E" : "1px solid var(--color-border-secondary)", background: showSizePanel ? "rgba(26,26,46,0.06)" : "transparent", cursor: "pointer", fontSize: 14, fontWeight: 700, color: "var(--color-text-primary)" }}>
           Aa
         </button>
         <button onClick={() => setShowBackupPanel(v => !v)} aria-label="Backup da Saúde"
-          style={{ minWidth: 48, height: 48, borderRadius: 12, border: showBackupPanel ? "2px solid #1A1A2E" : "1px solid var(--color-border-secondary)", background: showBackupPanel ? "rgba(26,26,46,0.06)" : "transparent", cursor: "pointer", fontSize: 18, color: "var(--color-text-primary)" }}>
+          style={{ flex: "0 0 40px", width: 40, height: 44, padding: 0, borderRadius: 12, border: showBackupPanel ? "2px solid #1A1A2E" : "1px solid var(--color-border-secondary)", background: showBackupPanel ? "rgba(26,26,46,0.06)" : "transparent", cursor: "pointer", fontSize: 16, color: "var(--color-text-primary)" }}>
           💾
         </button>
       </div>
@@ -1242,18 +1244,18 @@ export function MedicationView() {
 
       {/* Resumo do dia */}
       {profileMeds.length > 0 && (
-        <div style={{ background: "var(--color-background-secondary)", borderRadius: 16, padding: "12px 14px", marginBottom: 14 }}>
+        <div style={{ background: "var(--color-background-secondary)", borderRadius: 14, padding: "9px 12px", marginBottom: 10 }}>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
             <span style={{ fontSize: fs(16), fontWeight: 700, color: "var(--color-text-primary)" }}>Hoje</span>
             <span style={{ fontSize: fs(13), color: "var(--color-text-secondary)" }}>
               {todayPlanned > 0 ? `${todayTaken} de ${todayPlanned} doses` : "sem doses hoje"}
             </span>
           </div>
-          <div style={{ height: 8, borderRadius: 4, background: "var(--color-border-tertiary)", overflow: "hidden", marginTop: 8 }}>
+          <div style={{ height: 8, borderRadius: 4, background: "var(--color-border-tertiary)", overflow: "hidden", marginTop: 6 }}>
             <div style={{ height: "100%", width: `${todayPlanned > 0 ? Math.round((todayTaken / todayPlanned) * 100) : 0}%`, background: "#1D9E75", borderRadius: 4 }} />
           </div>
           {nextItem && (
-            <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 8, wordBreak: "break-word" }}>
+            <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 6, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               Próxima: <strong style={{ color: "var(--color-text-primary)" }}>{nextItem.label}</strong> · {nextItem.med.name}
             </div>
           )}
@@ -1284,9 +1286,9 @@ export function MedicationView() {
               const chip = groupChip(g);
               const nextDay = g.at.getTime() >= tomorrowMidnight;
               return (
-                <div key={g.key} style={{ marginBottom: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, margin: "0 2px 6px" }}>
-                    <span style={{ fontSize: fs(17), fontWeight: 700, color: "var(--color-text-primary)" }}>
+                <div key={g.key} style={{ marginBottom: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, margin: "0 2px 4px" }}>
+                    <span style={{ fontSize: fs(16), fontWeight: 700, color: "var(--color-text-primary)" }}>
                       {g.label}{nextDay ? <span style={{ fontSize: fs(12), fontWeight: 500, color: "var(--color-text-secondary)" }}> · amanhã</span> : null}
                     </span>
                     <span style={{ fontSize: fs(12), fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: chip.bg, color: chip.fg }}>{chip.text}</span>
@@ -1306,14 +1308,14 @@ export function MedicationView() {
           )}
 
           {/* Meus remédios (toque para ver detalhes, editar ou apagar) */}
-          <div style={{ fontSize: fs(13), fontWeight: 700, color: "var(--color-text-secondary)", margin: "18px 2px 6px" }}>Meus remédios ({profileMeds.length})</div>
+          <div style={{ fontSize: fs(13), fontWeight: 700, color: "var(--color-text-secondary)", margin: "12px 2px 6px" }}>Meus remédios ({profileMeds.length})</div>
           {profileMeds.map(med => {
             const i = infoOf(med);
             return (
               <button key={med.id} onClick={() => setDetailId(med.id)} aria-label={`Detalhes de ${med.name}`}
-                style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", minHeight: 58, padding: "10px 12px", marginBottom: 6, borderRadius: 14, cursor: "pointer",
+                style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", minHeight: 52, padding: "8px 10px", marginBottom: 5, borderRadius: 14, cursor: "pointer",
                   background: "var(--color-background-primary)", border: `0.5px solid ${i.lowStock ? "#FAC775" : "var(--color-border-tertiary)"}` }}>
-                {medIcon(med, 38)}
+                {medIcon(med, 32)}
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: fs(14), fontWeight: 600, color: "var(--color-text-primary)", ...clamp2 }}>{med.name}</span>
                   <span style={{ display: "block", fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 1 }}>{i.statusText}</span>
