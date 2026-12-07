@@ -11,7 +11,7 @@ import { FamilyView } from "./FamilyView";
 import { useFamilyLinks } from "@/hooks/useFamilyLinks";
 import { queuePush } from "@/lib/familyShare";
 import { getDoseStatus, getPhaseOnDate } from "@/lib/medicationSchedule";
-import { applyDose, buildDay, ensureLog, freeSlotsFor, parseDay, pickLiveSlot, resolveAt, stockForecast, treatmentStats, type DaySlot } from "@/lib/doseLog";
+import { applyDose, buildDay, ensureLog, freeSlotsFor, parseDay, resolveAt, stockForecast, treatmentStats, type DaySlot } from "@/lib/doseLog";
 import { getCurrentPhaseIndex, getDaysElapsed, type MedOrigin, type MedPhase, type Medication } from "@/lib/medicationTypes";
 export type { Medication } from "@/lib/medicationTypes";
 
@@ -361,6 +361,8 @@ export function MedicationView() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState<string | null>(null);
+  const [histDay, setHistDay] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [slotSheet, setSlotSheet] = useState<{ medId: string; day: string; slot: number } | null>(null);
   const [slotTime, setSlotTime] = useState("08:00");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -601,16 +603,18 @@ export function MedicationView() {
   };
 
   // ── Ações da lista ──
-  const takeMed = (id: string) => {
-    const med = medications.find(m => m.id === id);
+  // Marca UM horário específico (o botão "Tomar" de cada linha da tela Hoje)
+  const takeSlot = (medId: string, day: string, slot: number) => {
+    const med = medications.find(m => m.id === medId);
     if (!med) return;
-    const phase = med.phases[getCurrentPhaseIndex(med.phases, med.startDate)];
     const now = new Date();
-    const pick = pickLiveSlot(med, now, phase);
-    if (!pick) { toast({ title: "Todas as doses de hoje já têm marcação" }); return; }
-    const updated = applyDose(med, pick.day, pick.slot, { kind: "taken", at: now, late: false }, pick.phase);
-    save(medications.map(m => (m.id === id ? updated : m)));
+    const fallback = med.phases[getCurrentPhaseIndex(med.phases, med.startDate)];
+    const d = buildDay(med, day, now, fallback);
+    const phase = d.phase ?? fallback;
+    const updated = applyDose(med, day, slot, { kind: "taken", at: now, late: false }, phase);
+    save(medications.map(m => (m.id === medId ? updated : m)));
     setClock(new Date());
+    try { navigator.vibrate?.(15); } catch {}
     toast({ title: "✅ Dose registrada!", description: med.stock > 0 || updated.stock > 0 ? `Restam ${fmtNum(updated.stock)} no estoque.` : undefined });
   };
 
@@ -673,6 +677,7 @@ export function MedicationView() {
     saveTrash([...trash, { ...med, deletedAt: new Date().toISOString() }]);
     save(medications.filter(m => m.id !== id));
     setConfirmDeleteId(null);
+    setDetailId(null);
     toast({ title: "Movido para a lixeira", description: `Você pode restaurar em até ${TRASH_DAYS} dias.` });
   };
 
@@ -699,24 +704,6 @@ export function MedicationView() {
     setShowAddProfile(false);
     setNewProfileName("");
   };
-
-  // Doses de hoje: marcadas ÷ previstas (de todos os remédios ativos hoje)
-  const todayKeyNow = localKey(clock);
-  let todayPlanned = 0;
-  let todayTaken = 0;
-  for (const m of profileMeds) {
-    const ph = getPhaseOnDate(m, clock);
-    if (!ph) continue;
-    todayPlanned += ph.timesPerDay;
-    todayTaken += ensureLog(m).filter(e => e.day === todayKeyNow && e.kind === "taken").length;
-  }
-
-  const upcoming = profileMeds.filter(m => {
-    const next = getNextSchedule(m.phases, getCurrentPhaseIndex(m.phases, m.startDate));
-    const [h] = next.split(":").map(Number);
-    const nowH = new Date().getHours();
-    return h >= nowH && h <= nowH + 3;
-  }).length;
 
   const inputStyle: React.CSSProperties = {
     width: "100%", padding: "11px 12px", borderRadius: 12, border: "0.5px solid var(--color-border-secondary)",
@@ -947,7 +934,7 @@ export function MedicationView() {
   const today = localKey();
 
   // Uma bolinha por horário: ✅ tomado (hora real), ❌ não tomei, ⚪ sem registro, ○ ainda não chegou
-  const renderBubble = (med: Medication, day: string, sl: DaySlot) => {
+  const renderBubble = (med: Medication, day: string, sl: DaySlot, cls?: string) => {
     const e = sl.entry;
     const look = e?.kind === "taken"
       ? { text: `✅ ${fmtHM(e.at)}`, bg: "#E1F5EE", fg: "#085041", bd: "#1D9E75" }
@@ -958,7 +945,7 @@ export function MedicationView() {
           : { text: `⚪ ${sl.label}`, bg: "var(--color-background-secondary)", fg: "var(--color-text-primary)", bd: "var(--color-border-secondary)" };
     const locked = sl.future && !e;
     return (
-      <button key={sl.slot} onClick={() => openSlot(med.id, day, sl.slot)} disabled={locked}
+      <button key={sl.slot} className={cls} onClick={() => openSlot(med.id, day, sl.slot)} disabled={locked}
         aria-label={`Dose das ${sl.label}`}
         style={{ minHeight: 40, padding: "6px 12px", borderRadius: 20, border: `1.5px solid ${look.bd}`, background: look.bg, color: look.fg, fontSize: fs(13), fontWeight: 600, cursor: locked ? "default" : "pointer", opacity: locked ? 0.7 : 1 }}>
         {look.text}
@@ -1000,6 +987,162 @@ export function MedicationView() {
       </div>
     );
   };
+
+  // ══════════════════════════════════════════════════════
+  // TELA "HOJE" (estilo Medisafe): doses do dia agrupadas por horário
+  // ══════════════════════════════════════════════════════
+  const midnightToday = parseDay(today).getTime();
+  const tomorrowMidnight = (() => { const t = parseDay(today); t.setDate(t.getDate() + 1); return t.getTime(); })();
+  const yKey = (() => { const y = parseDay(today); y.setDate(y.getDate() - 1); return localKey(y); })();
+
+  type TodayItem = DaySlot & { med: Medication; day: string; phase: MedPhase };
+
+  const infoOf = (med: Medication) => {
+    const phaseIdx = getCurrentPhaseIndex(med.phases, med.startDate);
+    const phase = med.phases[phaseIdx];
+    const totalDays = getTotalDays(med.phases);
+    const elapsedRaw = getDaysElapsed(med.startDate);
+    const progress = Math.min(100, Math.round((Math.min(elapsedRaw, totalDays) / Math.max(1, totalDays)) * 100));
+    const perDay = Math.max(1, phase?.timesPerDay ?? 1);
+    const log = ensureLog(med);
+    const freeToday = freeSlotsFor(log, today, perDay);
+    const hasLiveToday = log.some(e => e.kind === "taken" && !e.late && keyOfIso(e.at) === today);
+    const lowStock = med.lowStockAlert > 0 && med.stock <= med.lowStockAlert;
+    const dose = getDoseStatus(getPhaseOnDate(med, clock), med.takenDates, clock, freeToday);
+    const dayNo = Math.min(Math.max(elapsedRaw + 1, 0), totalDays);
+    const statusText = elapsedRaw < 0
+      ? `Começa em ${-elapsedRaw} ${-elapsedRaw === 1 ? "dia" : "dias"}`
+      : elapsedRaw >= totalDays ? "Plano terminado" : `Dia ${dayNo} de ${totalDays}`;
+    const lastTakenMs = med.takenDates.reduce((mx, iso) => Math.max(mx, new Date(iso).getTime()), 0);
+    return { phaseIdx, phase, totalDays, elapsedRaw, progress, perDay, hasLiveToday, lowStock, dose, dayNo, statusText, lastTakenMs };
+  };
+
+  const todayItems: TodayItem[] = [];
+  for (const med of profileMeds) {
+    const i = infoOf(med);
+    const dT = buildDay(med, today, clock, i.elapsedRaw >= 0 ? i.phase : null);
+    if (dT.phase) {
+      const ph = dT.phase;
+      dT.slots.forEach(sl => todayItems.push({ ...sl, med, day: today, phase: ph }));
+    }
+    // madrugada que ainda pertence ao dia de ontem
+    const dY = buildDay(med, yKey, clock, null);
+    if (dY.phase) {
+      const ph = dY.phase;
+      dY.slots.forEach(sl => { if (sl.at.getTime() >= midnightToday) todayItems.push({ ...sl, med, day: yKey, phase: ph }); });
+    }
+  }
+  todayItems.sort((a, b) => a.at.getTime() - b.at.getTime() || a.med.name.localeCompare(b.med.name));
+
+  const pendingItems = todayItems.filter(it => !it.entry);
+  const doneItems = todayItems.filter(it => it.entry).sort((a, b) => b.at.getTime() - a.at.getTime());
+  const todayPlanned = todayItems.length;
+  const todayTaken = todayItems.filter(it => it.entry?.kind === "taken").length;
+  const firstPendingKey: Record<string, string> = {};
+  for (const it of pendingItems) if (!(it.med.id in firstPendingKey)) firstPendingKey[it.med.id] = `${it.day}|${it.slot}`;
+  const nextItem = pendingItems.find(it => it.at.getTime() > clock.getTime() - 6 * 60 * 60 * 1000) ?? pendingItems[0];
+
+  const pendingGroups: { key: number; at: Date; label: string; items: TodayItem[] }[] = [];
+  for (const it of pendingItems) {
+    const k = it.at.getTime();
+    const g = pendingGroups.find(x => x.key === k);
+    if (g) g.items.push(it); else pendingGroups.push({ key: k, at: it.at, label: it.label, items: [it] });
+  }
+
+  const medIcon = (med: Medication, size: number) => (
+    <span style={{ width: size, height: size, borderRadius: "50%", background: `${med.color}20`, border: `2px solid ${med.color}55`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: fs(size * 0.5), lineHeight: 1, flexShrink: 0 }}>
+      {TYPE_MAP[med.type].icon}
+    </span>
+  );
+
+  const clamp2: React.CSSProperties = { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" };
+
+  const groupChip = (g: { at: Date }) => {
+    const diff = Math.round((g.at.getTime() - clock.getTime()) / 60000);
+    if (diff <= 0) {
+      return -diff <= 6 * 60
+        ? { text: `⚠️ Atrasado ${fmtMinutes(-diff)}`, bg: "rgba(226,75,74,0.14)", fg: "#C62828" }
+        : { text: "⚪ Sem registro", bg: "var(--color-background-secondary)", fg: "var(--color-text-secondary)" };
+    }
+    if (diff <= 60) return { text: `⏰ Em ${fmtMinutes(diff)}`, bg: "rgba(239,159,39,0.16)", fg: "#B26B00" };
+    return { text: `Em ${fmtMinutes(diff)}`, bg: "var(--color-background-secondary)", fg: "var(--color-text-secondary)" };
+  };
+
+  const renderPendingRow = (it: TodayItem) => {
+    const med = it.med;
+    const i = infoOf(med);
+    const first = firstPendingKey[med.id] === `${it.day}|${it.slot}`;
+    const cls = first ? (i.dose.kind === "soon" ? "med-hl-soon" : i.dose.kind === "late" ? "med-hl-late" : undefined) : undefined;
+    return (
+      <div key={`${med.id}|${it.day}|${it.slot}`} style={{
+        background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)",
+        borderLeft: `5px solid ${med.color}`, borderRadius: 16, padding: 12, marginBottom: 8,
+      }}>
+        <button onClick={() => setDetailId(med.id)} aria-label={`Detalhes de ${med.name}`}
+          style={{ display: "flex", alignItems: "flex-start", gap: 10, width: "100%", textAlign: "left", background: "transparent", border: "none", padding: 0, cursor: "pointer" }}>
+          {medIcon(med, 40)}
+          <span style={{ flex: 1, minWidth: 0, fontSize: fs(14), fontWeight: 600, color: "var(--color-text-primary)", ...clamp2 }}>{med.name}</span>
+        </button>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 10 }}>
+          <div style={{ flex: 1, minWidth: 0, fontSize: fs(12), color: "var(--color-text-secondary)" }}>
+            <div>{fmtDose(it.phase.dose)} {unitLabel(it.phase.doseUnit, it.phase.dose)}</div>
+            {first && i.dose.kind === "soon" && <div style={{ fontWeight: 600, color: "#B26B00" }}>⏰ Falta {fmtMinutes(i.dose.minutes)}</div>}
+            {first && i.dose.kind === "late" && <div style={{ fontWeight: 600, color: "#C62828" }}>⚠️ Atrasada há {fmtMinutes(i.dose.minutes)}</div>}
+            {i.lowStock && <div style={{ fontWeight: 600, color: "#633806" }}>⚠️ Estoque: {fmtNum(med.stock)}</div>}
+          </div>
+          <button className={cls} onClick={() => takeSlot(med.id, it.day, it.slot)} aria-label={`Marcar ${med.name} como tomado`}
+            style={{ flexShrink: 0, minWidth: 124, minHeight: 50, padding: "0 16px", borderRadius: 14, border: "none", background: med.color, color: "white", fontSize: fs(15), fontWeight: 700, cursor: "pointer" }}>
+            ✓ Tomar
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderDoneRow = (it: TodayItem) => {
+    const med = it.med;
+    const i = infoOf(med);
+    const recent = i.dose.kind === "recent" && it.entry?.kind === "taken" && Math.abs(new Date(it.entry.at).getTime() - i.lastTakenMs) < 1000;
+    return (
+      <div key={`${med.id}|${it.day}|${it.slot}`} style={{
+        display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", marginBottom: 6, borderRadius: 14,
+        background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)",
+      }}>
+        {renderBubble(med, it.day, it, recent ? "med-hl-ok" : undefined)}
+        <button onClick={() => setDetailId(med.id)} aria-label={`Detalhes de ${med.name}`}
+          style={{ flex: 1, minWidth: 0, textAlign: "left", background: "transparent", border: "none", padding: 0, cursor: "pointer", fontSize: fs(13), color: "var(--color-text-primary)", ...clamp2 }}>
+          {med.name}
+        </button>
+      </div>
+    );
+  };
+
+  // Cor de cada dia no calendário do histórico
+  const dayState = (med: Medication, day: string, phaseNow: MedPhase | null | undefined) => {
+    const d = buildDay(med, day, clock, day === today ? phaseNow : null);
+    if (!d.phase || d.slots.length === 0) return "none" as const;
+    let taken = 0, skipped = 0, unknown = 0;
+    for (const s of d.slots) {
+      if (s.entry?.kind === "taken") taken++;
+      else if (s.entry?.kind === "skipped") skipped++;
+      else if (!s.future) unknown++;
+    }
+    if (taken === d.slots.length) return "ok" as const;
+    if (taken > 0) return skipped + unknown > 0 ? ("partial" as const) : ("progress" as const);
+    if (skipped > 0) return "skipped" as const;
+    if (unknown > 0) return "unknown" as const;
+    return "future" as const;
+  };
+  const DAY_LOOK: Record<string, { bg: string; fg: string; bd: string }> = {
+    ok: { bg: "#1D9E75", fg: "#fff", bd: "#1D9E75" },
+    progress: { bg: "#BFE8D9", fg: "#085041", bd: "#1D9E75" },
+    partial: { bg: "#F6C36B", fg: "#5A3A00", bd: "#EF9F27" },
+    skipped: { bg: "#E24B4A", fg: "#fff", bd: "#E24B4A" },
+    unknown: { bg: "var(--color-background-secondary)", fg: "var(--color-text-primary)", bd: "var(--color-border-secondary)" },
+    future: { bg: "transparent", fg: "var(--color-text-secondary)", bd: "var(--color-border-tertiary)" },
+    none: { bg: "transparent", fg: "var(--color-text-secondary)", bd: "transparent" },
+  };
+  const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
   const medToDelete = confirmDeleteId ? medications.find(m => m.id === confirmDeleteId) : null;
   const trashForProfile = trash.filter(t => t.profileId === activeProfile);
@@ -1097,21 +1240,26 @@ export function MedicationView() {
         <span style={{ fontSize: fs(13), color: "var(--color-text-secondary)", fontWeight: 500 }}>{profiles.find(p => p.id === activeProfile)?.name}</span>
       </div>
 
-      {/* Resumo */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
-        {[
-          { label: "Ativos", value: profileMeds.length, bg: "var(--color-background-secondary)", color: "var(--color-text-primary)" },
-          { label: "Hoje", value: todayPlanned > 0 ? `${todayTaken}/${todayPlanned}` : "—", bg: "#E1F5EE", color: "#085041" },
-          { label: "Próximos", value: upcoming, bg: "#FAEEDA", color: "#633806" },
-        ].map(s => (
-          <div key={s.label} style={{ background: s.bg, borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
-            <div style={{ fontSize: fs(22), fontWeight: 600, color: s.color }}>{s.value}</div>
-            <div style={{ fontSize: fs(11), color: s.color, opacity: 0.85 }}>{s.label}</div>
+      {/* Resumo do dia */}
+      {profileMeds.length > 0 && (
+        <div style={{ background: "var(--color-background-secondary)", borderRadius: 16, padding: "12px 14px", marginBottom: 14 }}>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ fontSize: fs(16), fontWeight: 700, color: "var(--color-text-primary)" }}>Hoje</span>
+            <span style={{ fontSize: fs(13), color: "var(--color-text-secondary)" }}>
+              {todayPlanned > 0 ? `${todayTaken} de ${todayPlanned} doses` : "sem doses hoje"}
+            </span>
           </div>
-        ))}
-      </div>
+          <div style={{ height: 8, borderRadius: 4, background: "var(--color-border-tertiary)", overflow: "hidden", marginTop: 8 }}>
+            <div style={{ height: "100%", width: `${todayPlanned > 0 ? Math.round((todayTaken / todayPlanned) * 100) : 0}%`, background: "#1D9E75", borderRadius: 4 }} />
+          </div>
+          {nextItem && (
+            <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 8, wordBreak: "break-word" }}>
+              Próxima: <strong style={{ color: "var(--color-text-primary)" }}>{nextItem.label}</strong> · {nextItem.med.name}
+            </div>
+          )}
+        </div>
+      )}
 
-      {/* Cartões */}
       {profileMeds.length === 0 ? (
         <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--color-text-secondary)" }}>
           <div style={{ fontSize: 44, marginBottom: 12 }}>💊</div>
@@ -1119,124 +1267,63 @@ export function MedicationView() {
           <div style={{ fontSize: fs(13), marginTop: 4 }}>Toque em “Adicionar medicamento” abaixo</div>
         </div>
       ) : (
-        profileMeds.map(med => {
-          const phaseIdx = getCurrentPhaseIndex(med.phases, med.startDate);
-          const phase = med.phases[phaseIdx];
-          const totalDays = getTotalDays(med.phases);
-          const elapsed = Math.min(getDaysElapsed(med.startDate), totalDays);
-          const progress = Math.min(100, Math.round((elapsed / Math.max(1, totalDays)) * 100));
-          const nextTime = getNextSchedule(med.phases, phaseIdx);
-          const perDay = Math.max(1, phase?.timesPerDay ?? 1);
-          const log = ensureLog(med);
-          const freeToday = freeSlotsFor(log, today, perDay);
-          const takenToday = log.filter(e => e.day === today && e.kind === "taken").length;
-          const allDone = freeToday.length === 0;
-          const yesterdayDate = parseDay(today);
-          yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-          const yesterdayKey = localKey(yesterdayDate);
-          const dayNo = Math.min(Math.max(getDaysElapsed(med.startDate) + 1, 0), totalDays);
-          const hasLiveToday = log.some(e => e.kind === "taken" && !e.late && keyOfIso(e.at) === today);
-          const lowStock = med.lowStockAlert > 0 && med.stock <= med.lowStockAlert;
-          const dose = getDoseStatus(getPhaseOnDate(med, clock), med.takenDates, clock, freeToday);
-
-          return (
-            <div key={med.id} style={{
-              background: "var(--color-background-primary)",
-              border: `0.5px solid ${lowStock ? "#FAC775" : "var(--color-border-tertiary)"}`,
-              borderRadius: 18, padding: 14, marginBottom: 12,
-            }}>
-              {/* Linha 1: ícone (editar) · nome e dose · lixeira (direita) */}
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <button onClick={() => openEdit(med)} aria-label={`Editar ${med.name}`}
-                  style={{ position: "relative", width: 58, height: 58, borderRadius: "50%", background: `${med.color}20`, border: `2px solid ${med.color}55`, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: fs(26), lineHeight: 1, flexShrink: 0, padding: 0 }}>
-                  {TYPE_MAP[med.type].icon}
-                  <span style={{ position: "absolute", right: -3, bottom: -3, width: 22, height: 22, borderRadius: "50%", background: "#1A1A2E", display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid var(--color-background-primary)" }}>
-                    <Pencil size={11} color="#fff" />
-                  </span>
-                </button>
-
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: fs(16), fontWeight: 600, color: "var(--color-text-primary)", wordBreak: "break-word" }}>
-                    <span
-                      className={dose.kind === "soon" ? "med-hl-soon" : dose.kind === "late" ? "med-hl-late" : dose.kind === "recent" ? "med-hl-ok" : undefined}
-                      style={{
-                        display: "inline-block", padding: "2px 10px", marginLeft: -12, borderRadius: 14, border: "2px solid transparent",
-                        ...(dose.kind === "soon" ? { borderColor: "#EF9F27", background: "rgba(239,159,39,0.16)" } : {}),
-                        ...(dose.kind === "late" ? { borderColor: "#E24B4A", background: "rgba(226,75,74,0.14)" } : {}),
-                        ...(dose.kind === "recent" ? { borderColor: "#1D9E75", background: "rgba(29,158,117,0.14)" } : {}),
-                      }}
-                    >
-                      {med.name}
+        <>
+          {/* A tomar, agrupado por horário */}
+          {pendingGroups.length === 0 ? (
+            todayItems.length > 0 ? (
+              <div style={{ textAlign: "center", padding: "16px 10px", borderRadius: 16, background: "#E1F5EE", border: "2px solid #1D9E75", color: "#085041", fontSize: fs(16), fontWeight: 700, marginBottom: 14 }}>
+                ✅ TOMADO · todas as doses de hoje
+              </div>
+            ) : (
+              <div style={{ textAlign: "center", padding: "18px 10px", color: "var(--color-text-secondary)", fontSize: fs(13), marginBottom: 10 }}>
+                Nenhuma dose para hoje.
+              </div>
+            )
+          ) : (
+            pendingGroups.map(g => {
+              const chip = groupChip(g);
+              const nextDay = g.at.getTime() >= tomorrowMidnight;
+              return (
+                <div key={g.key} style={{ marginBottom: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, margin: "0 2px 6px" }}>
+                    <span style={{ fontSize: fs(17), fontWeight: 700, color: "var(--color-text-primary)" }}>
+                      {g.label}{nextDay ? <span style={{ fontSize: fs(12), fontWeight: 500, color: "var(--color-text-secondary)" }}> · amanhã</span> : null}
                     </span>
+                    <span style={{ fontSize: fs(12), fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: chip.bg, color: chip.fg }}>{chip.text}</span>
                   </div>
-                  {dose.kind === "soon" && <div style={{ fontSize: fs(12), fontWeight: 600, color: "#B26B00", marginTop: 2 }}>⏰ Falta {fmtMinutes(dose.minutes)} para a dose</div>}
-                  {dose.kind === "late" && <div style={{ fontSize: fs(12), fontWeight: 600, color: "#C62828", marginTop: 2 }}>⚠️ Dose atrasada há {fmtMinutes(dose.minutes)}</div>}
-                  <div style={{ fontSize: fs(13), color: "var(--color-text-secondary)", marginTop: 2 }}>
-                    {phase ? `${fmtDose(phase.dose)} ${unitLabel(phase.doseUnit, phase.dose)} · ${phase.timesPerDay}x ao dia` : ""}
-                  </div>
-                  <div style={{ fontSize: fs(13), color: "var(--color-text-secondary)", marginTop: 1 }}>
-                    Próximo: <strong style={{ color: "var(--color-text-primary)" }}>{nextTime}</strong>
-                    {lowStock && <span style={{ marginLeft: 8, fontSize: fs(11), padding: "2px 7px", borderRadius: 20, background: "#FAEEDA", color: "#633806", fontWeight: 600 }}>⚠️ Estoque: {med.stock}</span>}
-                  </div>
-                  {med.origin && <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 2, wordBreak: "break-word" }}>📋 {med.origin.label}</div>}
+                  {g.items.map(renderPendingRow)}
                 </div>
+              );
+            })
+          )}
 
-                <button onClick={() => setConfirmDeleteId(med.id)} aria-label={`Mover ${med.name} para a lixeira`}
-                  style={{ width: 46, height: 46, borderRadius: 14, border: "1px solid #F7C1C1", background: "rgba(252,235,235,0.5)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                  <Trash2 size={20} color="#E24B4A" />
-                </button>
-              </div>
-
-              {/* Linha 2: status Tomado / botão Tomei — centralizado */}
-              <div style={{ marginTop: 14 }}>
-                {allDone ? (
-                  <div style={{ textAlign: "center", padding: "14px 10px", borderRadius: 14, background: "#E1F5EE", border: "2px solid #1D9E75", color: "#085041", fontSize: fs(17), fontWeight: 700 }}>
-                    {takenToday >= perDay ? "✅ TOMADO" : `Doses de hoje: ${takenToday} de ${perDay}`}
-                  </div>
-                ) : (
-                  <button onClick={() => takeMed(med.id)}
-                    style={{ width: "100%", minHeight: 56, borderRadius: 14, border: "none", background: med.color, color: "white", fontSize: fs(17), fontWeight: 700, cursor: "pointer" }}>
-                    ✓ TOMEI{perDay > 1 ? ` · dose ${perDay - freeToday.length + 1} de ${perDay}` : ""}
-                  </button>
-                )}
-                {hasLiveToday && (
-                  <div style={{ textAlign: "center", marginTop: 6 }}>
-                    <button onClick={() => undoLastDose(med.id)}
-                      style={{ background: "transparent", border: "none", cursor: "pointer", fontSize: fs(12), color: "var(--color-text-secondary)", textDecoration: "underline", padding: "8px 12px", minHeight: 36 }}>
-                      Desfazer última dose
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Linha 3: fases, progresso e histórico */}
-              <div style={{ display: "flex", gap: 2, margin: "12px 0 8px", borderRadius: 4, overflow: "hidden", height: 6 }}>
-                {med.phases.map((p, i) => (
-                  <div key={i} style={{ flex: p.days, background: COLORS[i % COLORS.length], opacity: i <= phaseIdx ? 1 : 0.3 }} />
-                ))}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ height: 5, width: "100%", maxWidth: 160, borderRadius: 3, background: "var(--color-border-tertiary)", overflow: "hidden" }}>
-                    <div style={{ height: "100%", width: `${progress}%`, background: med.color, borderRadius: 3 }} />
-                  </div>
-                  <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 3 }}>{getDaysElapsed(med.startDate) < 0 ? `Começa em ${-getDaysElapsed(med.startDate)} ${-getDaysElapsed(med.startDate) === 1 ? "dia" : "dias"}` : `Dia ${dayNo} de ${totalDays}`}</div>
-                </div>
-                <button onClick={() => setShowHistory(med.id)} aria-label="Ver histórico"
-                  style={{ width: 46, height: 46, borderRadius: 12, border: "0.5px solid var(--color-border-secondary)", background: "transparent", cursor: "pointer", fontSize: 20 }}>
-                  📅
-                </button>
-              </div>
-
-              {/* Doses: hoje e ontem (toque numa bolinha para marcar ou corrigir) */}
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: "0.5px solid var(--color-border-tertiary)" }}>
-                {renderDayRow(med, today, phase)}
-                {renderDayRow(med, yesterdayKey, null)}
-                {renderSummary(med, phase)}
-              </div>
+          {/* Já registrados hoje */}
+          {doneItems.length > 0 && (
+            <div style={{ marginBottom: 6 }}>
+              <div style={{ fontSize: fs(13), fontWeight: 700, color: "var(--color-text-secondary)", margin: "8px 2px 6px" }}>Já registrados hoje ({doneItems.length})</div>
+              {doneItems.map(renderDoneRow)}
             </div>
-          );
-        })
+          )}
+
+          {/* Meus remédios (toque para ver detalhes, editar ou apagar) */}
+          <div style={{ fontSize: fs(13), fontWeight: 700, color: "var(--color-text-secondary)", margin: "18px 2px 6px" }}>Meus remédios ({profileMeds.length})</div>
+          {profileMeds.map(med => {
+            const i = infoOf(med);
+            return (
+              <button key={med.id} onClick={() => setDetailId(med.id)} aria-label={`Detalhes de ${med.name}`}
+                style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", minHeight: 58, padding: "10px 12px", marginBottom: 6, borderRadius: 14, cursor: "pointer",
+                  background: "var(--color-background-primary)", border: `0.5px solid ${i.lowStock ? "#FAC775" : "var(--color-border-tertiary)"}` }}>
+                {medIcon(med, 38)}
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: fs(14), fontWeight: 600, color: "var(--color-text-primary)", ...clamp2 }}>{med.name}</span>
+                  <span style={{ display: "block", fontSize: fs(12), color: "var(--color-text-secondary)", marginTop: 1 }}>{i.statusText}</span>
+                </span>
+                {i.lowStock && <span style={{ fontSize: fs(11), padding: "2px 7px", borderRadius: 20, background: "#FAEEDA", color: "#633806", fontWeight: 600 }}>⚠️ {fmtNum(med.stock)}</span>}
+                <span aria-hidden="true" style={{ fontSize: fs(20), color: "var(--color-text-secondary)" }}>›</span>
+              </button>
+            );
+          })}
+        </>
       )}
 
       {/* Botão adicionar */}
@@ -1303,38 +1390,157 @@ export function MedicationView() {
         </div>
       )}
 
-      {/* Modal histórico: dia a dia, com os horários */}
+      {/* Detalhes do remédio (toque no nome) */}
+      {detailId && (() => {
+        const med = medications.find(m => m.id === detailId);
+        if (!med) return null;
+        const i = infoOf(med);
+        const nextTime = getNextSchedule(med.phases, i.phaseIdx);
+        return (
+          <div style={{ position: "fixed", inset: 0, zIndex: 9998, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}
+            onClick={() => setDetailId(null)}>
+            <div style={{ background: "var(--color-background-primary)", borderRadius: "20px 20px 0 0", padding: 18, width: "100%", maxWidth: 480, maxHeight: "88vh", overflowY: "auto" }}
+              onClick={e => e.stopPropagation()}>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 10 }}>
+                {medIcon(med, 46)}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: fs(16), fontWeight: 700, color: "var(--color-text-primary)", wordBreak: "break-word" }}>{med.name}</div>
+                  <div style={{ fontSize: fs(13), color: "var(--color-text-secondary)", marginTop: 2 }}>
+                    {i.phase ? `${fmtDose(i.phase.dose)} ${unitLabel(i.phase.doseUnit, i.phase.dose)} · ${i.phase.timesPerDay}x ao dia` : ""}
+                  </div>
+                  <div style={{ fontSize: fs(13), color: "var(--color-text-secondary)", marginTop: 1 }}>
+                    Próximo: <strong style={{ color: "var(--color-text-primary)" }}>{nextTime}</strong>
+                  </div>
+                </div>
+                <button onClick={() => setDetailId(null)} aria-label="Fechar" style={{ background: "transparent", border: "none", cursor: "pointer", width: 44, height: 44, flexShrink: 0 }}><X size={20} /></button>
+              </div>
+
+              {med.origin && <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginBottom: 10, wordBreak: "break-word" }}>📋 {med.origin.label}</div>}
+
+              <div style={{ display: "flex", gap: 2, marginBottom: 8, borderRadius: 4, overflow: "hidden", height: 6 }}>
+                {med.phases.map((p, idx) => (
+                  <div key={idx} style={{ flex: p.days, background: COLORS[idx % COLORS.length], opacity: idx <= i.phaseIdx ? 1 : 0.3 }} />
+                ))}
+              </div>
+              <div style={{ height: 5, width: "100%", borderRadius: 3, background: "var(--color-border-tertiary)", overflow: "hidden" }}>
+                <div style={{ height: "100%", width: `${i.progress}%`, background: med.color, borderRadius: 3 }} />
+              </div>
+              <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", margin: "4px 0 12px" }}>{i.statusText}</div>
+
+              <div style={{ borderTop: "0.5px solid var(--color-border-tertiary)", paddingTop: 10, marginBottom: 14 }}>
+                {renderSummary(med, i.phase)}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+                <button onClick={() => { setDetailId(null); setHistDay(null); setShowHistory(med.id); }}
+                  style={{ minHeight: 52, borderRadius: 14, border: "0.5px solid var(--color-border-secondary)", background: "transparent", color: "var(--color-text-primary)", fontSize: fs(14), fontWeight: 600, cursor: "pointer" }}>
+                  📅 Histórico
+                </button>
+                <button onClick={() => { setDetailId(null); openEdit(med); }}
+                  style={{ minHeight: 52, borderRadius: 14, border: "none", background: "#1A1A2E", color: "#fff", fontSize: fs(14), fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+                  <Pencil size={15} /> Editar
+                </button>
+              </div>
+              {i.hasLiveToday && (
+                <button onClick={() => undoLastDose(med.id)}
+                  style={{ width: "100%", minHeight: 48, borderRadius: 14, border: "0.5px solid var(--color-border-secondary)", background: "transparent", color: "var(--color-text-primary)", fontSize: fs(14), cursor: "pointer", marginBottom: 8 }}>
+                  ↩️ Desfazer última dose
+                </button>
+              )}
+              <button onClick={() => setConfirmDeleteId(med.id)}
+                style={{ width: "100%", minHeight: 48, borderRadius: 14, border: "1px solid #F7C1C1", background: "rgba(252,235,235,0.5)", color: "#E24B4A", fontSize: fs(14), fontWeight: 600, cursor: "pointer", marginTop: 10, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+                <Trash2 size={17} /> Mover para a lixeira
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Histórico: calendário colorido + horários do dia escolhido */}
       {showHistory && (() => {
         const med = medications.find(m => m.id === showHistory);
         if (!med) return null;
         const phaseNow = med.phases[getCurrentPhaseIndex(med.phases, med.startDate)];
         const start = parseDay(med.startDate);
+        const limit = parseDay(today);
+        limit.setDate(limit.getDate() - 89);
+        const cursor = new Date(Math.max(start.getTime(), limit.getTime()));
         const days: string[] = [];
-        for (let i = 0; i < 90; i++) {
-          const d = parseDay(today);
-          d.setDate(d.getDate() - i);
-          if (d.getTime() < start.getTime()) break;
-          days.push(localKey(d));
+        const end = parseDay(today).getTime();
+        for (let n = 0; n < 120 && cursor.getTime() <= end; n++) {
+          days.push(localKey(cursor));
+          cursor.setDate(cursor.getDate() + 1);
         }
+        const selDay = histDay && days.includes(histDay) ? histDay : today;
+        const selDaySlots = buildDay(med, selDay, clock, selDay === today ? phaseNow : null);
+        const cells: React.ReactNode[] = [];
+        days.forEach((day, idx) => {
+          const dt = parseDay(day);
+          if (idx === 0 || dt.getDate() === 1) {
+            cells.push(
+              <div key={`m-${day}`} style={{ gridColumn: "1 / -1", fontSize: fs(13), fontWeight: 700, color: "var(--color-text-secondary)", margin: idx === 0 ? "0 0 2px" : "10px 0 2px" }}>
+                {MONTHS[dt.getMonth()]} {dt.getFullYear()}
+              </div>
+            );
+            for (let b = 0; b < dt.getDay(); b++) cells.push(<div key={`b-${day}-${b}`} />);
+          }
+          const st = dayState(med, day, phaseNow);
+          const look = DAY_LOOK[st];
+          const sel = day === selDay;
+          cells.push(
+            <button key={day} onClick={() => setHistDay(day)} aria-label={dayLabel(day, today)}
+              style={{ aspectRatio: "1 / 1", minHeight: 40, padding: 0, borderRadius: 12, cursor: "pointer", fontSize: fs(13), fontWeight: 700,
+                background: look.bg, color: look.fg,
+                border: sel ? "3px solid var(--color-text-primary)" : `1.5px solid ${look.bd}`,
+                textDecoration: day === today ? "underline" : "none" }}>
+              {dt.getDate()}
+            </button>
+          );
+        });
+        const legend = [
+          { c: "#1D9E75", t: "tomou tudo" },
+          { c: "#F6C36B", t: "parcial" },
+          { c: "#E24B4A", t: "não tomei" },
+          { c: "var(--color-border-secondary)", t: "sem registro" },
+        ];
         return (
           <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}
             onClick={() => setShowHistory(null)}>
-            <div style={{ background: "var(--color-background-primary)", borderRadius: "20px 20px 0 0", padding: 20, width: "100%", maxWidth: 480, maxHeight: "85vh", overflowY: "auto" }}
+            <div style={{ background: "var(--color-background-primary)", borderRadius: "20px 20px 0 0", padding: 18, width: "100%", maxWidth: 480, maxHeight: "88vh", overflowY: "auto" }}
               onClick={e => e.stopPropagation()}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                <div style={{ fontSize: fs(16), fontWeight: 600, color: "var(--color-text-primary)", wordBreak: "break-word" }}>Histórico — {med.name}</div>
-                <button onClick={() => setShowHistory(null)} aria-label="Fechar" style={{ background: "transparent", border: "none", cursor: "pointer", width: 44, height: 44 }}><X size={20} /></button>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                <div style={{ fontSize: fs(16), fontWeight: 700, color: "var(--color-text-primary)", wordBreak: "break-word" }}>Histórico — {med.name}</div>
+                <button onClick={() => setShowHistory(null)} aria-label="Fechar" style={{ background: "transparent", border: "none", cursor: "pointer", width: 44, height: 44, flexShrink: 0 }}><X size={20} /></button>
               </div>
-              <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)", marginBottom: 12 }}>
-                Toque num horário para marcar que tomou, que não tomou, ou corrigir a hora. ⚪ sem registro quer dizer que não há marcação (não que a dose não foi tomada).
+
+              <div style={{ marginBottom: 12 }}>{renderSummary(med, phaseNow)}</div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6, marginBottom: 6 }}>
+                {["D", "S", "T", "Q", "Q", "S", "S"].map((w, idx) => (
+                  <div key={idx} style={{ textAlign: "center", fontSize: fs(11), color: "var(--color-text-secondary)" }}>{w}</div>
+                ))}
+                {cells}
               </div>
-              <div style={{ marginBottom: 12 }}>
-                {days.map(d => renderDayRow(med, d, d === today ? phaseNow : null))}
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", margin: "10px 0 12px", fontSize: fs(11), color: "var(--color-text-secondary)" }}>
+                {legend.map(l => (
+                  <span key={l.t} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <span style={{ width: 12, height: 12, borderRadius: 4, background: l.c, display: "inline-block" }} />{l.t}
+                  </span>
+                ))}
               </div>
+
               <div style={{ borderTop: "0.5px solid var(--color-border-tertiary)", paddingTop: 10 }}>
-                {renderSummary(med, phaseNow)}
-                <div style={{ fontSize: fs(11), color: "var(--color-text-secondary)", marginTop: 8 }}>
-                  Para lançar doses de dias antes do cadastro, edite o remédio e coloque a data de início certa.
+                <div style={{ fontSize: fs(14), fontWeight: 700, color: "var(--color-text-primary)", marginBottom: 8 }}>{dayLabel(selDay, today)}</div>
+                {selDaySlots.phase && selDaySlots.slots.length > 0 ? (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    {selDaySlots.slots.map(sl => renderBubble(med, selDay, sl))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: fs(12), color: "var(--color-text-secondary)" }}>Sem doses neste dia.</div>
+                )}
+                <div style={{ fontSize: fs(11), color: "var(--color-text-secondary)", marginTop: 10 }}>
+                  Toque num horário para marcar que tomou, que não tomou, ou corrigir a hora. “Sem registro” quer dizer que não há marcação (não que a dose não foi tomada). Para lançar doses de dias antes do cadastro, edite o remédio e coloque a data de início certa.
                 </div>
               </div>
             </div>
