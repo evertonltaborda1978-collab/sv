@@ -30,10 +30,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export async function shareText(title: string, text: string): Promise<"shared" | "copied" | "failed"> {
+// Tempo que o app espera a pessoa escolher o app/contato no menu de compartilhar antes de desistir.
+// Para o envio com fotos/PDF usamos 2 minutos (antes eram só 4 a 6 segundos, e quem demorava
+// um pouco para escolher o contato fazia o app desistir e copiar o texto sozinho).
+const ESPERA_MENU_LONGA = 120000;
+
+export async function shareText(title: string, text: string, timeoutMs = 4000): Promise<"shared" | "copied" | "failed"> {
   if (Capacitor.isNativePlatform()) {
     try {
-      await withTimeout(Share.share({ title, text, dialogTitle: title }), 4000);
+      await withTimeout(Share.share({ title, text, dialogTitle: title }), timeoutMs);
       return "shared";
     } catch (err: any) {
       // A pessoa cancelou o menu de propósito — não é erro, não faz nada.
@@ -43,7 +48,7 @@ export async function shareText(title: string, text: string): Promise<"shared" |
     }
   } else if (navigator.share) {
     try {
-      await withTimeout(navigator.share({ title, text }), 4000);
+      await withTimeout(navigator.share({ title, text }), timeoutMs);
       return "shared";
     } catch (err: any) {
       if (err?.name === "AbortError") return "shared";
@@ -96,7 +101,7 @@ export async function shareTextWithImages(title: string, text: string, imageUrls
         uris.push(written.uri);
       }
       if (uris.length === 0) return shareText(title, text);
-      await withTimeout(Share.share({ title, text, files: uris, dialogTitle: title }), 6000);
+      await withTimeout(Share.share({ title, text, files: uris, dialogTitle: title }), ESPERA_MENU_LONGA);
       return "shared";
     } catch (err: any) {
       // A pessoa fechou o menu de propósito — não é erro.
@@ -113,7 +118,7 @@ export async function shareTextWithImages(title: string, text: string, imageUrls
       }
       const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
       if (nav.share && nav.canShare && nav.canShare({ files })) {
-        await withTimeout(nav.share({ title, text, files }), 6000);
+        await withTimeout(nav.share({ title, text, files }), ESPERA_MENU_LONGA);
         return "shared";
       }
       // Este navegador não manda fotos: manda ao menos o texto.
@@ -126,6 +131,120 @@ export async function shareTextWithImages(title: string, text: string, imageUrls
   try {
     await navigator.clipboard.writeText(text);
     return "copied";
+  } catch {
+    return "failed";
+  }
+}
+
+// Extensão do arquivo da foto, conforme o tipo que vem no "data:image/...".
+function extensaoDaFoto(url: string): string {
+  const m = url.match(/^data:image\/(\w+)/i);
+  const t = (m?.[1] || "jpeg").toLowerCase();
+  return t === "jpeg" ? "jpg" : t;
+}
+
+// Compartilha SÓ as fotos (sem texto), todas juntas, pelo menu de compartilhar do aparelho.
+// Usado na 2ª etapa do "Texto e fotos (2 etapas)": o WhatsApp ignora o texto quando recebe
+// várias fotos, então o texto vai antes, numa mensagem só dele.
+export async function shareImagesOnly(title: string, imageUrls: string[]): Promise<"shared" | "failed"> {
+  if (!imageUrls || imageUrls.length === 0) return "failed";
+  const stamp = Date.now();
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const uris: string[] = [];
+      for (let i = 0; i < imageUrls.length; i++) {
+        const data = await urlToBase64(imageUrls[i]);
+        if (!data) continue;
+        const written = await Filesystem.writeFile({
+          path: `foto-nota-${stamp}-${i + 1}.${extensaoDaFoto(imageUrls[i])}`,
+          data,
+          directory: Directory.Cache,
+        });
+        uris.push(written.uri);
+      }
+      if (uris.length === 0) return "failed";
+      await withTimeout(Share.share({ title, files: uris, dialogTitle: title }), ESPERA_MENU_LONGA);
+      return "shared";
+    } catch (err: any) {
+      if (err?.message?.toLowerCase?.().includes("cancel")) return "shared";
+      return "failed";
+    }
+  }
+
+  try {
+    const files: File[] = [];
+    for (let i = 0; i < imageUrls.length; i++) {
+      const blob = await (await fetch(imageUrls[i])).blob();
+      const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg");
+      files.push(new File([blob], `foto-nota-${i + 1}.${ext}`, { type: blob.type || "image/jpeg" }));
+    }
+    const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
+    if (nav.share && nav.canShare && nav.canShare({ files })) {
+      await withTimeout(nav.share({ title, files }), ESPERA_MENU_LONGA);
+      return "shared";
+    }
+    return "failed";
+  } catch (err: any) {
+    if (err?.name === "AbortError") return "shared";
+    return "failed";
+  }
+}
+
+// Compartilha o PDF da nota. O texto da nota vai junto e o WhatsApp costuma mostrá-lo como
+// legenda do arquivo. Fica limitado a cerca de 1000 letras (limite da legenda do WhatsApp);
+// o texto completo sempre está dentro do PDF.
+// Se não der para abrir o menu de compartilhar (navegador sem suporte), baixa o PDF.
+export async function shareNotePdf(
+  title: string,
+  text: string,
+  pdfBase64: string,
+  fileName: string
+): Promise<"shared" | "saved" | "failed"> {
+  const legenda = text.length > 1000 ? `${text.slice(0, 990).trimEnd()}…` : text;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const written = await Filesystem.writeFile({
+        path: fileName,
+        data: pdfBase64,
+        directory: Directory.Cache,
+      });
+      await withTimeout(
+        Share.share({ title, text: legenda, files: [written.uri], dialogTitle: title }),
+        ESPERA_MENU_LONGA
+      );
+      return "shared";
+    } catch (err: any) {
+      if (err?.message?.toLowerCase?.().includes("cancel")) return "shared";
+      return "failed";
+    }
+  }
+
+  try {
+    const bin = atob(pdfBase64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    const file = new File([blob], fileName, { type: "application/pdf" });
+    const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
+    if (nav.share && nav.canShare && nav.canShare({ files: [file] })) {
+      try {
+        await withTimeout(nav.share({ title, text: legenda, files: [file] }), ESPERA_MENU_LONGA);
+        return "shared";
+      } catch (err: any) {
+        if (err?.name === "AbortError") return "shared";
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return "saved";
   } catch {
     return "failed";
   }

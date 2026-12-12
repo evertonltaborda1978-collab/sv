@@ -2,7 +2,8 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, Com
 import { createPortal } from "react-dom";
 import { Note } from "@/hooks/useNotes";
 import { takeNativePhoto, isNative } from "@/lib/native";
-import { shareOrSaveImage, shareText, shareTextWithImages } from "@/lib/nativeShare";
+import { shareOrSaveImage, shareText, shareTextWithImages, shareImagesOnly, shareNotePdf } from "@/lib/nativeShare";
+import { buildNotePdfBase64, type PdfBloco } from "@/lib/notePdf";
 import { enterImmersive, exitImmersive, setSelectionMenuHidden, readClipboardText } from "@/lib/uiTools";
 import {
   Camera,
@@ -558,6 +559,79 @@ function blocksToPlainText(blocks: ContentBlock[]): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+// Texto completo para ENVIAR a nota (WhatsApp, PDF, e-mail, copiar): título, textos, checklists,
+// Tabela Manual (com título, valores como aparecem na tela e total) e a Soma Total.
+function tabelaParaTextoEnvio(b: ContentBlock): string {
+  const items = b.tableItems ?? [];
+  if (!items.length) return "";
+  const linhas = [b.tableTitle || "Tabela Manual"];
+  items.forEach((i) => linhas.push(`${i.marcado ? "[X]" : "[ ]"} ${i.nome}: ${valorParaExibir(i.valor || "", false)}`));
+  linhas.push(`Total: ${formatarMoedaBRL(calcularTotalTabela(items))}`);
+  return linhas.join("\n");
+}
+
+function somaGeralDasTabelas(blocks: ContentBlock[]): { rotulo: string; valor: string } | null {
+  const tabelas = blocks.filter((b) => b.type === "table" && b.tableItems);
+  if (tabelas.length < 2) return null;
+  const soma = tabelas.reduce((acc, b) => acc + calcularTotalTabela(b.tableItems!), 0);
+  return { rotulo: tabelas[0].somaTotalLabel ?? "Soma Total", valor: formatarMoedaBRL(soma) };
+}
+
+function blocksToShareText(title: string, blocks: ContentBlock[]): string {
+  const partes: string[] = [];
+  if (title.trim()) partes.push(title.trim());
+  for (const b of blocks) {
+    if (b.type === "text") {
+      if (b.content?.trim()) partes.push(b.content);
+    } else if (b.type === "checklist") {
+      const linhas = (b.items ?? []).filter((it) => it.text?.trim()).map((it) => `${it.checked ? "[X]" : "[ ]"} ${it.text}`);
+      if (linhas.length) partes.push(linhas.join("\n"));
+    } else if (b.type === "table") {
+      const t = tabelaParaTextoEnvio(b);
+      if (t) partes.push(t);
+    }
+  }
+  const soma = somaGeralDasTabelas(blocks);
+  if (soma) partes.push(`${soma.rotulo}: ${soma.valor}`);
+  return partes.join("\n\n").trim();
+}
+
+// Converte os blocos da nota no formato que o desenho do PDF entende (mesma ordem da nota).
+function blocosParaPdf(blocks: ContentBlock[]): PdfBloco[] {
+  const out: PdfBloco[] = [];
+  for (const b of blocks) {
+    if (b.type === "text") {
+      if (b.content?.trim()) out.push({ tipo: "texto", texto: b.content });
+    } else if (b.type === "checklist") {
+      const itens = (b.items ?? []).filter((it) => it.text?.trim()).map((it) => ({ texto: it.text, marcado: !!it.checked }));
+      if (itens.length) out.push({ tipo: "checklist", itens });
+    } else if (b.type === "table" && b.tableItems?.length) {
+      out.push({
+        tipo: "tabela",
+        titulo: b.tableTitle || "Tabela Manual",
+        linhas: b.tableItems.map((i) => ({ nome: i.nome, valor: valorParaExibir(i.valor || "", false), marcado: i.marcado, bg: i.bg })),
+        total: formatarMoedaBRL(calcularTotalTabela(b.tableItems)),
+      });
+    } else if (b.type === "image" && b.url) {
+      out.push({ tipo: "foto", url: b.url });
+    }
+  }
+  const soma = somaGeralDasTabelas(blocks);
+  if (soma) out.push({ tipo: "soma", rotulo: soma.rotulo, valor: soma.valor });
+  return out;
+}
+
+// Nome do arquivo PDF que a pessoa recebe (sem acentos nem símbolos).
+function nomeArquivoPdf(title: string): string {
+  const base = (title || "Nota")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return `${base || "Nota"}.pdf`;
 }
 
 /** true quando a nota tem algo além de texto vazio (texto, foto, checklist ou tabela). */
@@ -2065,6 +2139,58 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     } else if (r === "failed") {
       toast({ title: "Não foi possível compartilhar", variant: "destructive" });
     }
+  };
+
+  // ── Envio com fotos: PDF único ou texto + fotos em 2 etapas ──
+  const [enviandoPdf, setEnviandoPdf] = useState(false);
+  const [fotosPendentes, setFotosPendentes] = useState(false);
+  useEffect(() => {
+    if (!open) setFotosPendentes(false);
+  }, [open]);
+
+  // Um arquivo só: PDF com texto, checklists, Tabela Manual e fotos; o texto vai junto (legenda).
+  const enviarEmPdf = async () => {
+    setShowShareModal(false);
+    if (enviandoPdf) return;
+    setEnviandoPdf(true);
+    toast({ title: "📄 Montando o PDF…", description: "Aguarde um instante." });
+    try {
+      const base64 = await buildNotePdfBase64(title || "Nota", blocosParaPdf(blocks));
+      const r = await shareNotePdf(title || "Nota", blocksToShareText(title, blocks), base64, nomeArquivoPdf(title));
+      if (r === "saved") {
+        toast({ title: "✅ PDF baixado", description: "O PDF da nota foi salvo no aparelho." });
+      } else if (r === "failed") {
+        toast({ title: "Não foi possível enviar o PDF", variant: "destructive" });
+      }
+    } catch {
+      toast({ title: "Não foi possível montar o PDF", variant: "destructive" });
+    } finally {
+      setEnviandoPdf(false);
+    }
+  };
+
+  // 2 etapas: primeiro o texto completo; depois aparece o botão para enviar as fotos.
+  const enviarTextoEFotos = async () => {
+    setShowShareModal(false);
+    const r = await shareText(title || "Nota", blocksToShareText(title, blocks), 120000);
+    if (r === "failed") {
+      toast({ title: "Não foi possível compartilhar o texto", variant: "destructive" });
+      return;
+    }
+    if (r === "copied") {
+      toast({ title: "✅ Texto copiado", description: "Cole o texto na conversa e depois envie as fotos." });
+    }
+    setFotosPendentes(true);
+  };
+
+  const enviarFotosPendentes = async () => {
+    const r = await shareImagesOnly(title || "Nota", noteImages);
+    if (r === "failed") {
+      toast({ title: "Não foi possível abrir o envio das fotos", variant: "destructive" });
+      return;
+    }
+    setFotosPendentes(false);
+    toast({ title: "✅ Fotos entregues ao app escolhido", description: "Confira lá se o texto e as fotos foram enviados." });
   };
 
   // Snapshot of content when entering edit mode (for cancel)
@@ -6209,18 +6335,47 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 </p>
               )}
 
-              {/* WhatsApp */}
+              {/* Com fotos: PDF único ou texto + fotos em 2 etapas */}
+              {noteImages.length > 0 && (
+                <>
+                  <button
+                    onClick={enviarEmPdf}
+                    className="w-full flex items-center gap-4 px-4 py-3 rounded-2xl transition-all hover:bg-gray-50 active:scale-95"
+                    style={{ border: "1px solid #E8F5E9" }}
+                  >
+                    <div className="w-11 h-11 rounded-full flex items-center justify-center shrink-0" style={{ background: "#25D366", fontSize: 22 }}>
+                      📄
+                    </div>
+                    <div className="text-left">
+                      <div className="text-sm font-semibold" style={{ color: "#1A1A2E" }}>Enviar em PDF</div>
+                      <div className="text-sm" style={{ color: "#9E9E9E" }}>Um arquivo só: texto, tabela e {noteImages.length} {noteImages.length === 1 ? "foto" : "fotos"}</div>
+                    </div>
+                  </button>
+                  <button
+                    onClick={enviarTextoEFotos}
+                    className="w-full flex items-center gap-4 px-4 py-3 rounded-2xl transition-all hover:bg-gray-50 active:scale-95"
+                    style={{ border: "1px solid #E8F5E9" }}
+                  >
+                    <div className="w-11 h-11 rounded-full flex items-center justify-center shrink-0" style={{ background: "#128C7E", fontSize: 22 }}>
+                      🖼️
+                    </div>
+                    <div className="text-left">
+                      <div className="text-sm font-semibold" style={{ color: "#1A1A2E" }}>Texto e fotos (2 etapas)</div>
+                      <div className="text-sm" style={{ color: "#9E9E9E" }}>Primeiro o texto, depois as fotos soltas</div>
+                    </div>
+                  </button>
+                </>
+              )}
+
+              {/* WhatsApp (nota sem fotos: link direto) */}
+              {noteImages.length === 0 && (
               <button
                 onClick={() => {
                   if (noteImages.length > 0) {
-                    compartilharComFotos(`${title}
-
-${blocksToPlainText(blocks)}`.trim());
+                    compartilharComFotos(blocksToShareText(title, blocks).trim());
                     return;
                   }
-                  const text = encodeURIComponent(`${title}
-
-${blocksToPlainText(blocks)}`.trim());
+                  const text = encodeURIComponent(blocksToShareText(title, blocks).trim());
                   window.open(`https://wa.me/?text=${text}`, "_blank");
                   setShowShareModal(false);
                 }}
@@ -6235,20 +6390,17 @@ ${blocksToPlainText(blocks)}`.trim());
                   <div className="text-sm" style={{ color: "#9E9E9E" }}>{noteImages.length > 0 ? `Texto e ${noteImages.length} ${noteImages.length === 1 ? "foto" : "fotos"}` : "Enviar via WhatsApp"}</div>
                 </div>
               </button>
+              )}
 
               {/* Email */}
               <button
                 onClick={() => {
                   if (noteImages.length > 0) {
-                    compartilharComFotos(`${title}
-
-${blocksToPlainText(blocks)}`.trim());
+                    compartilharComFotos(blocksToShareText(title, blocks).trim());
                     return;
                   }
                   const subject = encodeURIComponent(title || "Nota");
-                  const body = encodeURIComponent(`${title}
-
-${blocksToPlainText(blocks)}`.trim());
+                  const body = encodeURIComponent(blocksToShareText(title, blocks).trim());
                   window.open(`mailto:?subject=${subject}&body=${body}`, "_blank");
                   setShowShareModal(false);
                 }}
@@ -6268,9 +6420,7 @@ ${blocksToPlainText(blocks)}`.trim());
               {/* Copiar texto */}
               <button
                 onClick={async () => {
-                  const text = `${title}
-
-${blocksToPlainText(blocks)}`.trim();
+                  const text = blocksToShareText(title, blocks).trim();
                   try {
                     await navigator.clipboard.writeText(text);
                     toast({ title: "✅ Copiado!", description: "Texto copiado para a área de transferência." });
@@ -6295,9 +6445,7 @@ ${blocksToPlainText(blocks)}`.trim();
                   dentro do app instalado, e navigator.share no navegador. */}
               <button
                 onClick={async () => {
-                  const text = `${title}
-
-${blocksToPlainText(blocks)}`.trim();
+                  const text = blocksToShareText(title, blocks).trim();
                   if (noteImages.length > 0) { await compartilharComFotos(text); return; }
                   const result = await shareText(title || "Nota", text);
                   if (result === "copied") {
@@ -6325,6 +6473,35 @@ ${blocksToPlainText(blocks)}`.trim();
                 style={{ background: "#F5F5F5", color: "#666" }}
               >
                 Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── Etapa 2 do envio em 2 etapas: botão para enviar as fotos ── */}
+        {fotosPendentes && (
+          <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ background: "rgba(0,0,0,0.5)" }}>
+            <div
+              className="w-full rounded-t-3xl p-6 space-y-3"
+              style={{ background: "#FFF", boxShadow: "0 -8px 40px rgba(0,0,0,0.15)", maxWidth: 480 }}
+            >
+              <h3 className="text-base font-bold text-center" style={{ color: "#1A1A2E" }}>Agora as fotos</h3>
+              <p className="text-sm text-center" style={{ color: "#6B7280" }}>
+                Se o texto já foi enviado, toque abaixo e escolha o mesmo contato para enviar {noteImages.length === 1 ? "a foto" : `as ${noteImages.length} fotos`}.
+              </p>
+              <button
+                onClick={enviarFotosPendentes}
+                className="w-full py-4 text-base font-bold rounded-2xl active:scale-95"
+                style={{ background: "#25D366", color: "#FFF" }}
+              >
+                {noteImages.length === 1 ? "Enviar a foto" : `Enviar as ${noteImages.length} fotos`}
+              </button>
+              <button
+                onClick={() => setFotosPendentes(false)}
+                className="w-full py-3 text-sm font-medium rounded-2xl"
+                style={{ background: "#F5F5F5", color: "#666" }}
+              >
+                Fechar
               </button>
             </div>
           </div>
