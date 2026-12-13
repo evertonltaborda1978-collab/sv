@@ -2185,6 +2185,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
 
   // ── Envio com fotos: PDF único ou texto + fotos em 2 etapas ──
   const [enviandoPdf, setEnviandoPdf] = useState(false);
+  // Tela de espera enquanto o PDF/as fotos são preparados (evita toques no meio do trabalho).
+  const [ocupado, setOcupado] = useState<{ titulo: string; detalhe: string } | null>(null);
   const [fotosPendentes, setFotosPendentes] = useState(false);
   useEffect(() => {
     if (!open) setFotosPendentes(false);
@@ -2195,10 +2197,19 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     setShowShareModal(false);
     if (enviandoPdf) return;
     setEnviandoPdf(true);
-    toast({ title: "📄 Montando o PDF…", description: "Aguarde um instante." });
+    setOcupado({ titulo: "Montando o PDF…", detalhe: "Começando…" });
     try {
-      const base64 = await buildNotePdfBase64(title || "Nota", blocosParaPdf(blocks));
-      const r = await shareNotePdf(title || "Nota", blocksToShareText(title, blocks, true), base64, nomeArquivoPdf(title));
+      const base64 = await buildNotePdfBase64(title || "Nota", blocosParaPdf(blocks), (m) =>
+        setOcupado({ titulo: "Montando o PDF…", detalhe: m })
+      );
+      setOcupado({ titulo: "Preparando o envio…", detalhe: "Quase pronto." });
+      const r = await shareNotePdf(
+        title || "Nota",
+        blocksToShareText(title, blocks, true),
+        base64,
+        nomeArquivoPdf(title),
+        () => setOcupado(null)
+      );
       if (r === "saved") {
         toast({ title: "✅ PDF baixado", description: "O PDF da nota foi salvo no aparelho." });
       } else if (r === "failed") {
@@ -2208,6 +2219,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
       toast({ title: "Não foi possível montar o PDF", variant: "destructive" });
     } finally {
       setEnviandoPdf(false);
+      setOcupado(null);
     }
   };
 
@@ -2226,7 +2238,13 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   };
 
   const enviarFotosPendentes = async () => {
-    const r = await shareImagesOnly(title || "Nota", noteImages);
+    setOcupado({ titulo: "Preparando as fotos…", detalhe: "Aguarde um instante." });
+    let r: "shared" | "failed";
+    try {
+      r = await shareImagesOnly(title || "Nota", noteImages, () => setOcupado(null));
+    } finally {
+      setOcupado(null);
+    }
     if (r === "failed") {
       toast({ title: "Não foi possível abrir o envio das fotos", variant: "destructive" });
       return;
@@ -6516,6 +6534,18 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               >
                 Cancelar
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── Tela de espera (PDF / fotos sendo preparados) ── */}
+        {ocupado && (
+          <div className="absolute inset-0 flex items-center justify-center p-6" style={{ background: "rgba(0,0,0,0.55)", zIndex: 70 }}>
+            <div className="rounded-3xl p-6 text-center space-y-2" style={{ background: "#FFF", maxWidth: 320, width: "100%" }}>
+              <div style={{ fontSize: 40 }}>📄</div>
+              <p className="text-base font-bold" style={{ color: "#1A1A2E" }}>{ocupado.titulo}</p>
+              <p className="text-sm" style={{ color: "#6B7280" }}>{ocupado.detalhe}</p>
+              <p className="text-sm" style={{ color: "#9E9E9E" }}>Aguarde e não feche o app.</p>
             </div>
           </div>
         )}

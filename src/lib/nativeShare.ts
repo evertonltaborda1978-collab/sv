@@ -146,7 +146,11 @@ function extensaoDaFoto(url: string): string {
 // Compartilha SÓ as fotos (sem texto), todas juntas, pelo menu de compartilhar do aparelho.
 // Usado na 2ª etapa do "Texto e fotos (2 etapas)": o WhatsApp ignora o texto quando recebe
 // várias fotos, então o texto vai antes, numa mensagem só dele.
-export async function shareImagesOnly(title: string, imageUrls: string[]): Promise<"shared" | "failed"> {
+export async function shareImagesOnly(
+  title: string,
+  imageUrls: string[],
+  aoAbrirMenu?: () => void
+): Promise<"shared" | "failed"> {
   if (!imageUrls || imageUrls.length === 0) return "failed";
   const stamp = Date.now();
 
@@ -162,8 +166,10 @@ export async function shareImagesOnly(title: string, imageUrls: string[]): Promi
           directory: Directory.Cache,
         });
         uris.push(written.uri);
+        await new Promise<void>((r) => setTimeout(r, 0)); // deixa a tela respirar entre as fotos
       }
       if (uris.length === 0) return "failed";
+      aoAbrirMenu?.();
       await withTimeout(Share.share({ title, files: uris, dialogTitle: title }), ESPERA_MENU_LONGA);
       return "shared";
     } catch (err: any) {
@@ -181,6 +187,7 @@ export async function shareImagesOnly(title: string, imageUrls: string[]): Promi
     }
     const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
     if (nav.share && nav.canShare && nav.canShare({ files })) {
+      aoAbrirMenu?.();
       await withTimeout(nav.share({ title, files }), ESPERA_MENU_LONGA);
       return "shared";
     }
@@ -199,7 +206,8 @@ export async function shareNotePdf(
   title: string,
   text: string,
   pdfBase64: string,
-  fileName: string
+  fileName: string,
+  aoAbrirMenu?: () => void
 ): Promise<"shared" | "saved" | "failed"> {
   const legenda = text.length > 1000 ? `${text.slice(0, 990).trimEnd()}…` : text;
 
@@ -210,6 +218,7 @@ export async function shareNotePdf(
         data: pdfBase64,
         directory: Directory.Cache,
       });
+      aoAbrirMenu?.();
       await withTimeout(
         Share.share({ title, text: legenda, files: [written.uri], dialogTitle: title }),
         ESPERA_MENU_LONGA
@@ -230,6 +239,7 @@ export async function shareNotePdf(
     const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
     if (nav.share && nav.canShare && nav.canShare({ files: [file] })) {
       try {
+        aoAbrirMenu?.();
         await withTimeout(nav.share({ title, text: legenda, files: [file] }), ESPERA_MENU_LONGA);
         return "shared";
       } catch (err: any) {

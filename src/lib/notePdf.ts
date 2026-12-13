@@ -7,6 +7,11 @@
  * Não usa biblioteca externa e não precisa de internet: cada página A4 é desenhada num
  * <canvas>, vira JPEG e as páginas são juntadas num arquivo PDF escrito aqui mesmo.
  * (Por isso o texto dentro do PDF é uma imagem: não dá para selecionar nem pesquisar.)
+ *
+ * v6.00: o trabalho é feito em pedaços, deixando a tela "respirar" entre eles (o Android
+ * mostrava "o app não está respondendo" quando tudo rodava de uma vez). Fotos são decodificadas
+ * com createImageBitmap, as páginas viram JPEG com toBlob e o arquivo final é montado como Blob
+ * e convertido com FileReader — tudo assíncrono, sem segurar a tela.
  */
 
 export type PdfBloco =
@@ -34,10 +39,12 @@ const COR_TITULO = "#1A1A2E";
 const COR_VERDE = "#2D9E7F";
 
 interface PaginaJpeg {
-  bytes: Uint8Array;
+  blob: Blob;
   largura: number;
   altura: number;
 }
+
+type Progresso = (mensagem: string) => void;
 
 interface Estado {
   canvas: HTMLCanvasElement;
@@ -45,7 +52,11 @@ interface Estado {
   y: number;
   paginas: PaginaJpeg[];
   urlsTemporarias: string[];
+  progresso?: Progresso;
 }
+
+// Devolve o controle para a tela por um instante (evita o "app não está respondendo").
+const pausa = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 // ───────────────────────── Escrita do arquivo PDF ─────────────────────────
 
@@ -55,16 +66,16 @@ function texto(s: string): Uint8Array {
   return a;
 }
 
-/** Junta páginas JPEG num PDF (A4, uma imagem por página). Exportada para teste. */
-export function montarPdf(paginas: PaginaJpeg[]): Uint8Array {
+/** Junta páginas JPEG num PDF (A4, uma imagem por página) e devolve o arquivo como Blob. */
+export function montarPdf(paginas: PaginaJpeg[]): Blob {
   const PW = 595.28;
   const PH = 841.89;
-  const partes: Uint8Array[] = [];
+  const partes: BlobPart[] = [];
   const posicoes: number[] = [];
   let pos = 0;
-  const gravar = (u: Uint8Array) => {
-    partes.push(u);
-    pos += u.length;
+  const gravar = (u: Uint8Array | Blob) => {
+    partes.push(u as BlobPart);
+    pos += u instanceof Blob ? u.size : u.length;
   };
   const abrir = (id: number) => {
     posicoes[id] = pos;
@@ -94,10 +105,10 @@ export function montarPdf(paginas: PaginaJpeg[]): Uint8Array {
     gravar(
       texto(
         `<< /Type /XObject /Subtype /Image /Width ${p.largura} /Height ${p.altura} ` +
-          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.bytes.length} >>\nstream\n`
+          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.blob.size} >>\nstream\n`
       )
     );
-    gravar(p.bytes);
+    gravar(p.blob);
     gravar(texto("\nendstream"));
     fechar();
 
@@ -124,30 +135,27 @@ export function montarPdf(paginas: PaginaJpeg[]): Uint8Array {
   xref += `trailer\n<< /Size ${totalObjetos + 1} /Root 1 0 R >>\nstartxref\n${inicioXref}\n%%EOF\n`;
   gravar(texto(xref));
 
-  const saida = new Uint8Array(pos);
-  let p = 0;
-  for (const parte of partes) {
-    saida.set(parte, p);
-    p += parte.length;
-  }
-  return saida;
+  return new Blob(partes, { type: "application/pdf" });
 }
 
-function bytesParaBase64(bytes: Uint8Array): string {
-  let bin = "";
-  const bloco = 0x8000;
-  for (let i = 0; i < bytes.length; i += bloco) {
-    bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + bloco)));
-  }
-  return btoa(bin);
+// Blob -> base64, de forma assíncrona (o navegador faz a conversão sem segurar a tela).
+function blobParaBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => {
+      const r = String(leitor.result);
+      resolve(r.slice(r.indexOf(",") + 1));
+    };
+    leitor.onerror = () => reject(leitor.error);
+    leitor.readAsDataURL(blob);
+  });
 }
 
-function dataUrlParaBytes(dataUrl: string): Uint8Array {
-  const b64 = dataUrl.split(",")[1] || "";
-  const bin = atob(b64);
+function dataUrlParaBlob(dataUrl: string): Blob {
+  const bin = atob(dataUrl.split(",")[1] || "");
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  return new Blob([out], { type: "image/jpeg" });
 }
 
 // ───────────────────────── Desenho das páginas ─────────────────────────
@@ -158,15 +166,23 @@ function novaPagina(e: Estado) {
   e.y = MARGEM;
 }
 
-function fecharPagina(e: Estado) {
-  const url = e.canvas.toDataURL("image/jpeg", 0.85);
-  e.paginas.push({ bytes: dataUrlParaBytes(url), largura: LARG, altura: ALT });
+async function fecharPagina(e: Estado) {
+  let blob: Blob | null = null;
+  try {
+    blob = await new Promise<Blob | null>((resolve) => e.canvas.toBlob((b) => resolve(b), "image/jpeg", 0.85));
+  } catch {
+    blob = null;
+  }
+  if (!blob) blob = dataUrlParaBlob(e.canvas.toDataURL("image/jpeg", 0.85));
+  e.paginas.push({ blob, largura: LARG, altura: ALT });
+  e.progresso?.(`Página ${e.paginas.length} pronta…`);
+  await pausa();
 }
 
 /** Garante que cabem `h` pixels na página; se não couber, fecha a página e abre outra. */
-function garantir(e: Estado, h: number) {
+async function garantir(e: Estado, h: number) {
   if (e.y + h > ALT - MARGEM) {
-    fecharPagina(e);
+    await fecharPagina(e);
     novaPagina(e);
   }
 }
@@ -254,13 +270,13 @@ function desenharMarca(ctx: CanvasRenderingContext2D, cx: number, cy: number, ma
   }
 }
 
-function desenharTitulo(e: Estado, titulo: string) {
+async function desenharTitulo(e: Estado, titulo: string) {
   const { ctx } = e;
   ctx.font = `bold 50px ${FONTE}`;
   ctx.textBaseline = "top";
   const linhas = quebrar(ctx, titulo, LARG_UTIL);
   for (const l of linhas) {
-    garantir(e, 64);
+    await garantir(e, 64);
     ctx.fillStyle = COR_TITULO;
     ctx.fillText(l, MARGEM, e.y);
     e.y += 64;
@@ -271,12 +287,12 @@ function desenharTitulo(e: Estado, titulo: string) {
   e.y += 34;
 }
 
-function desenharTexto(e: Estado, txt: string) {
+async function desenharTexto(e: Estado, txt: string) {
   const { ctx } = e;
   ctx.font = `30px ${FONTE}`;
   ctx.textBaseline = "top";
   for (const l of quebrar(ctx, txt, LARG_UTIL)) {
-    garantir(e, 44);
+    await garantir(e, 44);
     ctx.font = `30px ${FONTE}`;
     ctx.fillStyle = COR_TEXTO;
     if (l) ctx.fillText(l, MARGEM, e.y);
@@ -285,14 +301,14 @@ function desenharTexto(e: Estado, txt: string) {
   e.y += 18;
 }
 
-function desenharChecklist(e: Estado, itens: { texto: string; marcado: boolean }[]) {
+async function desenharChecklist(e: Estado, itens: { texto: string; marcado: boolean }[]) {
   const { ctx } = e;
   const recuo = 56;
   for (const it of itens) {
     ctx.font = `30px ${FONTE}`;
     const linhas = quebrar(ctx, it.texto, LARG_UTIL - recuo);
     const altura = Math.max(linhas.length, 1) * 42 + 10;
-    garantir(e, altura);
+    await garantir(e, altura);
     desenharMarca(ctx, MARGEM + 17, e.y + 22, it.marcado, "#FFFFFF");
     ctx.font = `30px ${FONTE}`;
     ctx.textBaseline = "top";
@@ -303,14 +319,14 @@ function desenharChecklist(e: Estado, itens: { texto: string; marcado: boolean }
   e.y += 18;
 }
 
-function desenharTabela(
+async function desenharTabela(
   e: Estado,
   titulo: string,
   linhas: { nome: string; valor: string; marcado: boolean; bg?: string }[],
   total: string
 ) {
   const { ctx } = e;
-  garantir(e, 70 + 96);
+  await garantir(e, 70 + 96);
   // título da tabela
   retArredondado(ctx, MARGEM, e.y, LARG_UTIL, 60, 14);
   ctx.fillStyle = "#E8F5E9";
@@ -329,7 +345,7 @@ function desenharTabela(
     const larguraNome = LARG_UTIL - 36 - 56 - larguraValor - 24 - 18;
     const nomes = quebrar(ctx, l.nome || "", Math.max(larguraNome, 200));
     const altura = Math.max(nomes.length, 1) * 42 + 28;
-    garantir(e, altura + 10);
+    await garantir(e, altura + 10);
 
     let fundo = "#F3F4F6";
     if (l.bg) fundo = l.bg;
@@ -356,7 +372,7 @@ function desenharTabela(
   }
 
   // linha do total
-  garantir(e, 70);
+  await garantir(e, 70);
   retArredondado(ctx, MARGEM, e.y, LARG_UTIL, 62, 14);
   ctx.fillStyle = "#E8F5E9";
   ctx.fill();
@@ -374,9 +390,9 @@ function desenharTabela(
   e.y += 62 + 34;
 }
 
-function desenharSoma(e: Estado, rotulo: string, valor: string) {
+async function desenharSoma(e: Estado, rotulo: string, valor: string) {
   const { ctx } = e;
-  garantir(e, 80);
+  await garantir(e, 80);
   retArredondado(ctx, MARGEM, e.y, LARG_UTIL, 70, 16);
   ctx.fillStyle = "#C8E6C9";
   ctx.fill();
@@ -394,7 +410,30 @@ function desenharSoma(e: Estado, rotulo: string, valor: string) {
   e.y += 70 + 34;
 }
 
-async function carregarImagem(e: Estado, url: string): Promise<HTMLImageElement | null> {
+interface ImagemPronta {
+  fonte: CanvasImageSource;
+  largura: number;
+  altura: number;
+  fechar: () => void;
+}
+
+// Abre a foto sem segurar a tela: createImageBitmap decodifica fora da tela principal.
+// Se o aparelho não tiver, cai no jeito antigo (new Image).
+async function carregarImagem(e: Estado, url: string): Promise<ImagemPronta | null> {
+  try {
+    if (typeof createImageBitmap === "function") {
+      const blob = await (await fetch(url)).blob();
+      let bmp: ImageBitmap;
+      try {
+        bmp = await createImageBitmap(blob, { imageOrientation: "from-image" } as ImageBitmapOptions);
+      } catch {
+        bmp = await createImageBitmap(blob);
+      }
+      return { fonte: bmp, largura: bmp.width, altura: bmp.height, fechar: () => bmp.close?.() };
+    }
+  } catch {
+    /* tenta o jeito antigo abaixo */
+  }
   try {
     let src = url;
     if (!url.startsWith("data:") && !url.startsWith("blob:")) {
@@ -402,12 +441,13 @@ async function carregarImagem(e: Estado, url: string): Promise<HTMLImageElement 
       src = URL.createObjectURL(blob);
       e.urlsTemporarias.push(src);
     }
-    return await new Promise<HTMLImageElement>((resolve, reject) => {
-      const im = new Image();
-      im.onload = () => resolve(im);
-      im.onerror = () => reject(new Error("foto"));
-      im.src = src;
+    const im = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("foto"));
+      img.src = src;
     });
+    return { fonte: im, largura: im.width, altura: im.height, fechar: () => undefined };
   } catch {
     return null;
   }
@@ -416,8 +456,8 @@ async function carregarImagem(e: Estado, url: string): Promise<HTMLImageElement 
 async function desenharFoto(e: Estado, url: string) {
   const { ctx } = e;
   const img = await carregarImagem(e, url);
-  if (!img || !img.width || !img.height) {
-    garantir(e, 50);
+  if (!img || !img.largura || !img.altura) {
+    await garantir(e, 50);
     ctx.font = `italic 26px ${FONTE}`;
     ctx.textBaseline = "top";
     ctx.fillStyle = COR_SUAVE;
@@ -426,37 +466,52 @@ async function desenharFoto(e: Estado, url: string) {
     return;
   }
   const maxH = ALT - MARGEM * 2;
-  const escala = Math.min(LARG_UTIL / img.width, maxH / img.height, 1);
-  const w = Math.round(img.width * escala);
-  const h = Math.round(img.height * escala);
-  garantir(e, h + 30);
-  ctx.drawImage(img, MARGEM + Math.round((LARG_UTIL - w) / 2), e.y, w, h);
+  const escala = Math.min(LARG_UTIL / img.largura, maxH / img.altura, 1);
+  const w = Math.round(img.largura * escala);
+  const h = Math.round(img.altura * escala);
+  await garantir(e, h + 30);
+  ctx.drawImage(img.fonte, MARGEM + Math.round((LARG_UTIL - w) / 2), e.y, w, h);
+  img.fechar(); // libera a memória da foto
   e.y += h + 30;
 }
 
 /**
  * Monta o PDF da nota e devolve o arquivo em base64 (pronto para gravar no aparelho).
+ * `aoProgredir` recebe mensagens curtas ("Foto 1 de 3…") para mostrar na tela.
  */
-export async function buildNotePdfBase64(titulo: string, blocos: PdfBloco[]): Promise<string> {
+export async function buildNotePdfBase64(
+  titulo: string,
+  blocos: PdfBloco[],
+  aoProgredir?: Progresso
+): Promise<string> {
   const canvas = document.createElement("canvas");
   canvas.width = LARG;
   canvas.height = ALT;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("canvas indisponivel");
 
-  const e: Estado = { canvas, ctx, y: MARGEM, paginas: [], urlsTemporarias: [] };
+  const e: Estado = { canvas, ctx, y: MARGEM, paginas: [], urlsTemporarias: [], progresso: aoProgredir };
+  const totalFotos = blocos.filter((b) => b.tipo === "foto").length;
+  let fotoAtual = 0;
   try {
     novaPagina(e);
-    desenharTitulo(e, titulo.trim() || "Nota");
+    await desenharTitulo(e, titulo.trim() || "Nota");
     for (const b of blocos) {
-      if (b.tipo === "texto") desenharTexto(e, b.texto);
-      else if (b.tipo === "checklist") desenharChecklist(e, b.itens);
-      else if (b.tipo === "tabela") desenharTabela(e, b.titulo, b.linhas, b.total);
-      else if (b.tipo === "soma") desenharSoma(e, b.rotulo, b.valor);
-      else if (b.tipo === "foto") await desenharFoto(e, b.url);
+      await pausa();
+      if (b.tipo === "texto") await desenharTexto(e, b.texto);
+      else if (b.tipo === "checklist") await desenharChecklist(e, b.itens);
+      else if (b.tipo === "tabela") await desenharTabela(e, b.titulo, b.linhas, b.total);
+      else if (b.tipo === "soma") await desenharSoma(e, b.rotulo, b.valor);
+      else if (b.tipo === "foto") {
+        fotoAtual++;
+        aoProgredir?.(`Foto ${fotoAtual} de ${totalFotos}…`);
+        await desenharFoto(e, b.url);
+      }
     }
-    fecharPagina(e);
-    return bytesParaBase64(montarPdf(e.paginas));
+    await fecharPagina(e);
+    aoProgredir?.("Juntando as páginas…");
+    await pausa();
+    return await blobParaBase64(montarPdf(e.paginas));
   } finally {
     for (const u of e.urlsTemporarias) {
       try {
