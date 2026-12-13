@@ -563,11 +563,53 @@ function blocksToPlainText(blocks: ContentBlock[]): string {
 
 // Texto completo para ENVIAR a nota (WhatsApp, PDF, e-mail, copiar): título, textos, checklists,
 // Tabela Manual (com título, valores como aparecem na tela e total) e a Soma Total.
-function tabelaParaTextoEnvio(b: ContentBlock): string {
+
+// Tabela Manual para o WhatsApp: em letra de máquina (monoespaçada, entre ```), com nomes e
+// valores alinhados em colunas e ✓ nos itens marcados. A letra comum do WhatsApp não alinha colunas.
+function tabelaMonoespacada(b: ContentBlock): string {
   const items = b.tableItems ?? [];
   if (!items.length) return "";
+  const LARGURA = 34;
+  const valores = items.map((i) => valorParaExibir(i.valor || "", false));
+  const total = formatarMoedaBRL(calcularTotalTabela(items));
+  const lv = Math.max(total.length, ...valores.map((v) => v.length));
+  const col = Math.max(LARGURA - 4 - 1 - lv, 10);
+  const quebrarNome = (nome: string): string[] => {
+    const saida: string[] = [];
+    let atual = "";
+    for (let palavra of nome.trim().split(/\s+/).filter(Boolean)) {
+      while (palavra.length > col - 1) {
+        if (atual) { saida.push(atual); atual = ""; }
+        saida.push(palavra.slice(0, col - 1));
+        palavra = palavra.slice(col - 1);
+      }
+      if (!atual) atual = palavra;
+      else if ((atual + " " + palavra).length <= col - 1) atual += " " + palavra;
+      else { saida.push(atual); atual = palavra; }
+    }
+    if (atual || !saida.length) saida.push(atual);
+    return saida;
+  };
+  const campo = (txt: string) => txt + " " + ".".repeat(Math.max(col - 1 - txt.length, 0));
+  const linhas: string[] = [];
+  items.forEach((i, idx) => {
+    const partes = quebrarNome(i.nome || "");
+    linhas.push(`${i.marcado ? "[✓]" : "[ ]"} ${campo(partes[0])} ${valores[idx].padStart(lv)}`);
+    for (const resto of partes.slice(1)) linhas.push(`    ${resto}`);
+  });
+  const traco = "-".repeat(4 + col + 1 + lv);
+  linhas.push(traco);
+  linhas.push(`    ${campo("Total")} ${total.padStart(lv)}`);
+  return `${b.tableTitle || "Tabela Manual"}\n\`\`\`\n${linhas.join("\n")}\n\`\`\``;
+}
+
+// Tabela Manual para E-mail e "Copiar texto": uma linha por item, ✅ marcado e ⬜ não marcado.
+function tabelaParaTextoEnvio(b: ContentBlock, paraWhatsApp = false): string {
+  const items = b.tableItems ?? [];
+  if (!items.length) return "";
+  if (paraWhatsApp) return tabelaMonoespacada(b);
   const linhas = [b.tableTitle || "Tabela Manual"];
-  items.forEach((i) => linhas.push(`${i.marcado ? "[X]" : "[ ]"} ${i.nome}: ${valorParaExibir(i.valor || "", false)}`));
+  items.forEach((i) => linhas.push(`${i.marcado ? "✅" : "⬜"} ${i.nome}: ${valorParaExibir(i.valor || "", false)}`));
   linhas.push(`Total: ${formatarMoedaBRL(calcularTotalTabela(items))}`);
   return linhas.join("\n");
 }
@@ -579,17 +621,17 @@ function somaGeralDasTabelas(blocks: ContentBlock[]): { rotulo: string; valor: s
   return { rotulo: tabelas[0].somaTotalLabel ?? "Soma Total", valor: formatarMoedaBRL(soma) };
 }
 
-function blocksToShareText(title: string, blocks: ContentBlock[]): string {
+function blocksToShareText(title: string, blocks: ContentBlock[], paraWhatsApp = false): string {
   const partes: string[] = [];
   if (title.trim()) partes.push(title.trim());
   for (const b of blocks) {
     if (b.type === "text") {
       if (b.content?.trim()) partes.push(b.content);
     } else if (b.type === "checklist") {
-      const linhas = (b.items ?? []).filter((it) => it.text?.trim()).map((it) => `${it.checked ? "[X]" : "[ ]"} ${it.text}`);
+      const linhas = (b.items ?? []).filter((it) => it.text?.trim()).map((it) => `${it.checked ? "✅" : "⬜"} ${it.text}`);
       if (linhas.length) partes.push(linhas.join("\n"));
     } else if (b.type === "table") {
-      const t = tabelaParaTextoEnvio(b);
+      const t = tabelaParaTextoEnvio(b, paraWhatsApp);
       if (t) partes.push(t);
     }
   }
@@ -2156,7 +2198,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     toast({ title: "📄 Montando o PDF…", description: "Aguarde um instante." });
     try {
       const base64 = await buildNotePdfBase64(title || "Nota", blocosParaPdf(blocks));
-      const r = await shareNotePdf(title || "Nota", blocksToShareText(title, blocks), base64, nomeArquivoPdf(title));
+      const r = await shareNotePdf(title || "Nota", blocksToShareText(title, blocks, true), base64, nomeArquivoPdf(title));
       if (r === "saved") {
         toast({ title: "✅ PDF baixado", description: "O PDF da nota foi salvo no aparelho." });
       } else if (r === "failed") {
@@ -2172,7 +2214,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // 2 etapas: primeiro o texto completo; depois aparece o botão para enviar as fotos.
   const enviarTextoEFotos = async () => {
     setShowShareModal(false);
-    const r = await shareText(title || "Nota", blocksToShareText(title, blocks), 120000);
+    const r = await shareText(title || "Nota", blocksToShareText(title, blocks, true), 120000);
     if (r === "failed") {
       toast({ title: "Não foi possível compartilhar o texto", variant: "destructive" });
       return;
@@ -6372,10 +6414,10 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               <button
                 onClick={() => {
                   if (noteImages.length > 0) {
-                    compartilharComFotos(blocksToShareText(title, blocks).trim());
+                    compartilharComFotos(blocksToShareText(title, blocks, true).trim());
                     return;
                   }
-                  const text = encodeURIComponent(blocksToShareText(title, blocks).trim());
+                  const text = encodeURIComponent(blocksToShareText(title, blocks, true).trim());
                   window.open(`https://wa.me/?text=${text}`, "_blank");
                   setShowShareModal(false);
                 }}
