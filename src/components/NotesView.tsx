@@ -20,7 +20,10 @@ import { Button } from "@/components/ui/button";
 // (e são pré-carregados em segundo plano uns segundos depois da abertura).
 const RelatorioTurno = lazy(() => import("./RelatorioTurno").then((m) => ({ default: m.RelatorioTurno })));
 const RelatorioRebobinadeira = lazy(() => import("./RelatorioRebobinadeira").then((m) => ({ default: m.RelatorioRebobinadeira })));
+// Área de Documentos (PDFs recebidos de outros apps): carrega só quando abre
+const DocumentsView = lazy(() => import("./DocumentsView").then((m) => ({ default: m.DocumentsView })));
 import type { AlertSoundId } from "@/lib/alertSound";
+import type { IncomingPdf } from "@/lib/documentsStore";
 
 export { getFontClass, getSizeClass } from "./NoteEditor";
 
@@ -56,6 +59,9 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [showTrash, setShowTrash] = useState(false);
+  // Documentos (PDF): tela por cima das notas + PDFs que chegaram de outro app e ainda vão ser salvos
+  const [showDocuments, setShowDocuments] = useState(false);
+  const [incomingPdfs, setIncomingPdfs] = useState<IncomingPdf[]>([]);
   const [showRelatorio, setShowRelatorio] = useState(false);
   // Pré-carrega os relatórios em segundo plano, sem atrapalhar a abertura.
   useEffect(() => {
@@ -111,6 +117,35 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
       window.removeEventListener("notes-menu:relatorio", onRelatorio);
       window.removeEventListener("notes-menu:trash", onTrash);
       window.removeEventListener("notes-menu:font-size", onFont as EventListener);
+    };
+  }, []);
+
+  // PDF recebido de outro app (Compartilhar do Android): o MainActivity.java copia o arquivo para a
+  // pasta de cache do app e avisa aqui; a tela Documentos abre por cima e guarda o PDF.
+  useEffect(() => {
+    const consumeSharedPdf = () => {
+      const raw = sessionStorage.getItem("shared_pdf_data");
+      if (!raw) return;
+      sessionStorage.removeItem("shared_pdf_data");
+      try {
+        const data = JSON.parse(raw) as { files?: IncomingPdf[] };
+        const files = (data.files || []).filter((f) => f && (f.path || f.tooBig || f.failed));
+        if (files.length === 0) return;
+        setIncomingPdfs((prev) => [...prev, ...files]);
+        setShowTrash(false);
+        setShowDocuments(true);
+      } catch (e) {
+        console.error("Erro ao ler PDF compartilhado:", e);
+      }
+    };
+    const abrirDocumentos = () => setShowDocuments(true);
+    // Já pode ter chegado antes desta tela montar (abertura a frio do app)
+    consumeSharedPdf();
+    window.addEventListener("shared-pdf-ready", consumeSharedPdf);
+    window.addEventListener("notes-menu:documents", abrirDocumentos);
+    return () => {
+      window.removeEventListener("shared-pdf-ready", consumeSharedPdf);
+      window.removeEventListener("notes-menu:documents", abrirDocumentos);
     };
   }, []);
 
@@ -421,6 +456,16 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
           </svg>
         </button>
 
+        <button
+          onClick={() => setShowDocuments(true)}
+          className="shrink-0 flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95"
+          style={{ width: 46, height: 46, borderRadius: 14, background: "#FFFFFF", border: "1.5px solid #EBEBEB", boxShadow: "0 2px 8px -2px rgba(0,0,0,0.06)", fontSize: 20 }}
+          title="Documentos (PDF)"
+          aria-label="Documentos (PDF)"
+        >
+          📄
+        </button>
+
 
       </div>
 
@@ -574,6 +619,16 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
             setRebobNovo(false);
           }}
         />
+        </Suspense>
+      )}
+
+      {showDocuments && (
+        <Suspense fallback={null}>
+          <DocumentsView
+            incoming={incomingPdfs}
+            onIncomingDone={(keys) => setIncomingPdfs((prev) => prev.filter((f) => !keys.includes(f.path || `${f.name}|${f.size}`)))}
+            onClose={() => { setShowDocuments(false); setIncomingPdfs([]); }}
+          />
         </Suspense>
       )}
     </div>

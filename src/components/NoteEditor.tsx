@@ -4,6 +4,11 @@ import { Note } from "@/hooks/useNotes";
 import { takeNativePhoto, isNative } from "@/lib/native";
 import { shareOrSaveImage, shareText, shareTextWithImages, shareImagesOnly, shareNotePdf } from "@/lib/nativeShare";
 import { buildNotePdfBase64, type PdfBloco } from "@/lib/notePdf";
+import { useAuth } from "@/contexts/AuthContext";
+import { guardarPdfNaNota, copiarDocumentoParaNota, abrirPdfDaNota, enviarPdfDaNota, sincronizarPdfPendente, MAX_NOTE_PDF_BYTES } from "@/lib/noteAttach";
+import type { NotePdfFields } from "@/lib/noteAttach";
+import { loadDocs, formatSize } from "@/lib/documentsStore";
+import type { DocItem } from "@/lib/documentsStore";
 import { enterImmersive, exitImmersive, setSelectionMenuHidden, readClipboardText } from "@/lib/uiTools";
 import {
   Camera,
@@ -105,7 +110,7 @@ export interface TextStyle {
 }
 
 export interface ContentBlock {
-  type: "text" | "image" | "checklist" | "table";
+  type: "text" | "image" | "checklist" | "table" | "pdf";
   content?: string;
   contentHtml?: string; // versão com formatação por trecho (cor/negrito), gerada pelo editor rico
   url?: string;
@@ -116,6 +121,12 @@ export interface ContentBlock {
   tableBg?: string; // cor de fundo da caixa da Tabela Manual (padrão: sem cor)
   tableText?: string; // cor da letra dentro da Tabela Manual (padrão: a cor normal da nota)
   style?: TextStyle;
+  // PDF anexado (type "pdf"): só a ficha fica no texto da nota; o arquivo fica no aparelho e na nuvem
+  pdfId?: string;
+  pdfPath?: string;
+  pdfName?: string;
+  pdfSize?: number;
+  pdfPending?: boolean;
 }
 
 // Cores disponíveis pra formatação de texto
@@ -633,6 +644,8 @@ function blocksToShareText(title: string, blocks: ContentBlock[], paraWhatsApp =
     } else if (b.type === "table") {
       const t = tabelaParaTextoEnvio(b, paraWhatsApp);
       if (t) partes.push(t);
+    } else if (b.type === "pdf") {
+      partes.push(`Anexo PDF: ${b.pdfName || "documento.pdf"}`);
     }
   }
   const soma = somaGeralDasTabelas(blocks);
@@ -658,6 +671,8 @@ function blocosParaPdf(blocks: ContentBlock[]): PdfBloco[] {
       });
     } else if (b.type === "image" && b.url) {
       out.push({ tipo: "foto", url: b.url });
+    } else if (b.type === "pdf") {
+      out.push({ tipo: "texto", texto: `Anexo PDF: ${b.pdfName || "documento.pdf"}` });
     }
   }
   const soma = somaGeralDasTabelas(blocks);
@@ -682,6 +697,7 @@ function blocksHaveBody(blocks: ContentBlock[]): boolean {
     (b) =>
       (b.type === "text" && !!b.content?.trim()) ||
       b.type === "image" ||
+      b.type === "pdf" ||
       (b.type === "checklist" && (b.items?.length ?? 0) > 0) ||
       (b.type === "table" && (b.tableItems?.length ?? 0) > 0)
   );
@@ -1678,6 +1694,7 @@ class AnnotatorErrorBoundary extends Component<
 
 // ── Component ──────────────────────────────────────────
 export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, onSetReadOnly, initialSharedData, onSave, onSchedule, onDelete }: NoteEditorProps) {
+  const { user } = useAuth();
   const [title, setTitle] = useState("");
   const [blocks, setBlocks] = useState<ContentBlock[]>([{ type: "text", content: "" }]);
   const [editingImageIdx, setEditingImageIdx] = useState<number | null>(null);
@@ -2266,6 +2283,12 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const ocrFileRef = useRef<HTMLInputElement>(null);
   const ocrCameraRef = useRef<HTMLInputElement>(null);
+  // PDF anexado na nota (v6.03)
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const [showPdfPicker, setShowPdfPicker] = useState(false);
+  const [pdfDocs, setPdfDocs] = useState<DocItem[]>([]);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pendingDeletePdfIdx, setPendingDeletePdfIdx] = useState<number | null>(null);
   const focusedBlockRef = useRef<number>(0);
   const activeFieldRef = useRef<"title" | "content">("content");
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -2293,7 +2316,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
 
   const saveDraftToLocal = useCallback(() => {
     if (!open) return;
-    const hasContent = title.trim() || blocks.some(b => (b.type === "text" && b.content?.trim()) || b.type === "image" || b.type === "checklist" || (b.type === "table" && (b.tableItems?.length ?? 0) > 0));
+    const hasContent = title.trim() || blocks.some(b => (b.type === "text" && b.content?.trim()) || b.type === "image" || b.type === "pdf" || b.type === "checklist" || (b.type === "table" && (b.tableItems?.length ?? 0) > 0));
     if (!hasContent) return;
     const draft = {
       noteId: editingNote?.id || null,
@@ -3469,6 +3492,141 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     e.target.value = "";
     await addPhotos(lista);
   };
+
+  // ── PDF anexado na nota (v6.03) ──────────────────────
+  // Guarda uma cópia do PDF para a nota (aparelho + nuvem) e põe um cartão na nota, logo depois
+  // do cursor, na ordem escolhida (como as fotos).
+  const inserirPdfsNaNota = (lista: NotePdfFields[]) => {
+    if (lista.length === 0) return;
+    const idx = focusedBlockRef.current;
+    const novos: ContentBlock[] = [];
+    for (const c of lista) novos.push({ type: "pdf", ...c }, { type: "text", content: "" });
+    setBlocks((prev) => {
+      const next = [...prev];
+      next.splice(idx + 1, 0, ...novos);
+      pushHistory(next);
+      return next;
+    });
+  };
+
+  const anexarPdfsDeArquivos = async (files: File[]) => {
+    if (!user?.id) {
+      toast({ title: "Entre na sua conta para anexar PDF", variant: "destructive" });
+      return;
+    }
+    const pdfs = files.filter((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
+    if (pdfs.length === 0) {
+      toast({ title: "Só PDF", description: "Escolha um arquivo PDF.", variant: "destructive" });
+      return;
+    }
+    setPdfBusy(true);
+    const prontos: NotePdfFields[] = [];
+    try {
+      for (const f of pdfs) {
+        if (f.size > MAX_NOTE_PDF_BYTES) {
+          toast({ title: "PDF grande demais", description: `"${f.name}" passa de ${Math.round(MAX_NOTE_PDF_BYTES / (1024 * 1024))} MB.`, variant: "destructive" });
+          continue;
+        }
+        try {
+          prontos.push(await guardarPdfNaNota(user.id, f, f.name));
+        } catch {
+          toast({ title: "Não consegui anexar o PDF", description: f.name, variant: "destructive" });
+        }
+      }
+    } finally {
+      setPdfBusy(false);
+    }
+    inserirPdfsNaNota(prontos);
+    if (prontos.length > 0) toast({ title: prontos.length === 1 ? "📎 PDF anexado" : `📎 ${prontos.length} PDFs anexados` });
+  };
+
+  const handlePdfSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const lista = Array.from(e.target.files || []);
+    e.target.value = "";
+    await anexarPdfsDeArquivos(lista);
+  };
+
+  const abrirSeletorDePdf = () => {
+    setPdfDocs(user?.id ? loadDocs(user.id) : []);
+    setShowPdfPicker(true);
+  };
+
+  const anexarDocumentoNaNota = async (doc: DocItem) => {
+    if (!user?.id) return;
+    setShowPdfPicker(false);
+    setPdfBusy(true);
+    try {
+      inserirPdfsNaNota([await copiarDocumentoParaNota(user.id, doc)]);
+      toast({ title: "📎 PDF copiado para a nota" });
+    } catch {
+      toast({ title: "Não consegui copiar o PDF", description: "Sem internet e sem cópia deste arquivo no aparelho.", variant: "destructive" });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const camposDoBloco = (b: ContentBlock): NotePdfFields => ({
+    pdfId: b.pdfId || "",
+    pdfPath: b.pdfPath || "",
+    pdfName: b.pdfName || "documento.pdf",
+    pdfSize: b.pdfSize || 0,
+    pdfPending: b.pdfPending,
+  });
+
+  const abrirPdfDoBloco = async (b: ContentBlock) => {
+    if (!b.pdfPath) return;
+    setPdfBusy(true);
+    try {
+      const r = await abrirPdfDaNota(camposDoBloco(b));
+      if (r === "sem-leitor") {
+        toast({ title: "Sem leitor de PDF", description: "Instale um aplicativo que abre PDF (por exemplo, o Google Drive) ou use o botão Enviar.", variant: "destructive" });
+      } else if (r === "falhou") {
+        toast({ title: "Não consegui abrir aqui", description: "Escolha o aplicativo na lista que vai aparecer." });
+        await enviarPdfDaNota(camposDoBloco(b));
+      }
+    } catch {
+      toast({ title: "PDF indisponível", description: "Sem internet e sem cópia deste arquivo no aparelho.", variant: "destructive" });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const enviarPdfDoBloco = async (b: ContentBlock) => {
+    if (!b.pdfPath) return;
+    setPdfBusy(true);
+    try {
+      const r = await enviarPdfDaNota(camposDoBloco(b));
+      if (r === "failed") toast({ title: "Não consegui enviar", variant: "destructive" });
+    } catch {
+      toast({ title: "PDF indisponível", description: "Sem internet e sem cópia deste arquivo no aparelho.", variant: "destructive" });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  // PDF que ficou sem internet: tenta subir para a nuvem quando a nota abre e quando o sinal volta.
+  const pdfsPendentesChave = blocks.filter((b) => b.type === "pdf" && b.pdfPending && b.pdfPath).map((b) => b.pdfId).join(",");
+  useEffect(() => {
+    if (!open || !user?.id || !pdfsPendentesChave) return;
+    let vivo = true;
+    const tentar = async () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      for (const b of blocks) {
+        if (b.type !== "pdf" || !b.pdfPending || !b.pdfPath) continue;
+        const ok = await sincronizarPdfPendente(camposDoBloco(b));
+        if (ok && vivo) {
+          setBlocks((prev) => prev.map((x) => (x.type === "pdf" && x.pdfId === b.pdfId ? { ...x, pdfPending: undefined } : x)));
+        }
+      }
+    };
+    tentar();
+    window.addEventListener("online", tentar);
+    return () => {
+      vivo = false;
+      window.removeEventListener("online", tentar);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.id, pdfsPendentesChave]);
 
   // ── Checklist operations ─────────────────────────────
   const addChecklist = () => {
@@ -4826,6 +4984,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           itens: [
                             { icon: <ListChecks size={18} />, label: "Lista", action: () => { addChecklist(); setShowFab(false); } },
                             { icon: <Table2 size={18} />, label: "Tabela Manual", action: () => { addTable(); setShowFab(false); } },
+                            { icon: <Paperclip size={18} />, label: "Anexar PDF", action: () => { setShowFab(false); abrirSeletorDePdf(); } },
                             ...(voiceSupported ? [{ icon: isListening ? <MicOff size={18} /> : <Mic size={18} />, label: isListening ? "Parar voz" : "Voz", action: () => { toggleVoice(); setShowFab(false); } }] : []),
                             ...(onSchedule ? [{ icon: <CalendarPlus size={18} />, label: "Agendar", action: () => { setScheduleDate(new Date().toISOString().slice(0, 10)); setScheduleTime("09:00"); setScheduleSound(null); setShowScheduleDialog(true); setShowFab(false); } }] : []),
                           ],
@@ -6098,6 +6257,38 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   );
                 }
 
+                if (block.type === "pdf") {
+                  const pbtn: React.CSSProperties = { minHeight: 40, borderRadius: 12, border: "none", cursor: "pointer", fontSize: 14, fontWeight: 700, padding: "0 14px", background: isDark ? "#4A4A4A" : "#EDEAF4", color: isDark ? "#F0F0F0" : "#1A1A2E" };
+                  return (
+                    <div key={`pdf-${idx}`} className="my-3" style={{ background: theme.card, borderRadius: 14, padding: 12, boxShadow: "0 2px 10px rgba(0,0,0,0.12)", border: `1px solid ${theme.borderAccent}` }}>
+                      <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                        <div style={{ fontSize: 28, lineHeight: 1 }}>📄</div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 15, fontWeight: 700, color: theme.text, wordBreak: "break-word" }}>{block.pdfName || "documento.pdf"}</div>
+                          <div style={{ fontSize: 12, color: theme.textMuted, marginTop: 2 }}>
+                            PDF · {formatSize(block.pdfSize || 0)}{block.pdfPending ? " · ⏳ ainda não foi para a nuvem" : ""}
+                          </div>
+                        </div>
+                      </div>
+                      {pendingDeletePdfIdx === idx ? (
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: "#E24B4A", flex: 1 }}>Remover este PDF da nota?</span>
+                          <button style={{ ...pbtn, background: "#E24B4A", color: "#fff" }} onClick={() => { removeImageBlock(idx); setPendingDeletePdfIdx(null); }}>Sim, remover</button>
+                          <button style={pbtn} onClick={() => setPendingDeletePdfIdx(null)}>Não</button>
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                          <button style={{ ...pbtn, background: "#1D9E75", color: "#fff", flex: 1 }} disabled={pdfBusy} onClick={() => abrirPdfDoBloco(block)}>Abrir</button>
+                          <button style={{ ...pbtn, flex: 1 }} disabled={pdfBusy} onClick={() => enviarPdfDoBloco(block)}>📤 Enviar</button>
+                          {!readOnly && (
+                            <button style={{ ...pbtn, minWidth: 44, padding: 0 }} aria-label="Remover PDF" title="Remover PDF" onClick={() => setPendingDeletePdfIdx(idx)}>🗑️</button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 return null;
               })}
             </div>
@@ -6159,6 +6350,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
               <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleImageSelect} />
               <input ref={ocrCameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleOcrImage} />
               <input ref={ocrFileRef} type="file" accept="image/*" className="hidden" onChange={handleOcrImage} />
+              <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" multiple className="hidden" onChange={handlePdfSelect} />
             </>
           )}
 
@@ -6857,6 +7049,55 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
           </div>
         )}
 
+        {showPdfPicker && (
+          <div
+            className="absolute inset-0 z-[95] flex items-center justify-center p-5"
+            style={{ background: "rgba(0,0,0,0.5)" }}
+            onClick={() => setShowPdfPicker(false)}
+          >
+            <div
+              className="w-full"
+              style={{ maxWidth: 340, maxHeight: "80%", display: "flex", flexDirection: "column", background: theme.card, borderRadius: 18, padding: 18 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p style={{ fontWeight: 700, fontSize: 15, color: theme.text, margin: "0 0 4px" }}>📎 Anexar PDF</p>
+              <p style={{ fontSize: 12, color: theme.textMuted, margin: "0 0 12px" }}>
+                A nota fica com uma cópia do PDF (até 5 MB), que abre mesmo sem internet.
+              </p>
+              <button
+                onClick={() => { setShowPdfPicker(false); pdfInputRef.current?.click(); }}
+                disabled={pdfBusy}
+                style={{ padding: "12px 0", borderRadius: 12, border: "none", background: "#1D9E75", color: "#FFF", fontWeight: 700, fontSize: 14 }}
+              >
+                Escolher arquivo do aparelho
+              </button>
+              <p style={{ fontWeight: 700, fontSize: 12, color: theme.textMuted, margin: "14px 0 6px" }}>Ou copiar de Documentos</p>
+              <div style={{ overflowY: "auto", WebkitOverflowScrolling: "touch", display: "flex", flexDirection: "column", gap: 6 }}>
+                {pdfDocs.length === 0 ? (
+                  <p style={{ fontSize: 13, color: theme.textMuted, margin: 0 }}>Nenhum PDF na tela Documentos ainda.</p>
+                ) : (
+                  pdfDocs.map((d) => (
+                    <button
+                      key={d.id}
+                      onClick={() => anexarDocumentoNaNota(d)}
+                      style={{ textAlign: "left", padding: "10px 12px", borderRadius: 10, border: `1px solid ${theme.borderAccent}`, background: "transparent", color: theme.text, fontSize: 13 }}
+                    >
+                      <span style={{ fontWeight: 700, wordBreak: "break-word" }}>📄 {d.name}</span>
+                      <span style={{ display: "block", fontSize: 11, color: theme.textMuted, marginTop: 2 }}>{formatSize(d.size)}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+              <button
+                onClick={() => setShowPdfPicker(false)}
+                style={{ marginTop: 14, padding: "10px 0", borderRadius: 10, border: "none", background: isDark ? "#333" : "#F0F0F0", color: theme.text, fontWeight: 600, fontSize: 13 }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
         {pendingDeleteImageIdx !== null && (
           <div
             className="absolute inset-0 z-[95] flex items-center justify-center p-5"
@@ -7248,6 +7489,14 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                 }
                 if (b.type === "image" && b.url) {
                   return <img key={i} src={b.url} alt="" style={{ width: "100%", borderRadius: 12, marginBottom: 16 }} />;
+                }
+                if (b.type === "pdf") {
+                  return (
+                    <div key={i} style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 12, border: "1px solid rgba(128,128,128,0.35)", color: textColor }}>
+                      <span style={{ fontSize: 24 }}>📄</span>
+                      <span style={{ minWidth: 0, overflowWrap: "anywhere", fontWeight: 700, fontSize: Math.max(16, editorFontSize) }}>{b.pdfName || "documento.pdf"}</span>
+                    </div>
+                  );
                 }
                 return null;
               })}
