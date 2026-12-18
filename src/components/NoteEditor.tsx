@@ -151,8 +151,27 @@ const CORES_LETRA_ESCURAS = [
   "#33691E", "#827717", "#E65100", "#BF360C", "#424242", "#263238",
 ];
 
-function SeletorCorClara({ atual, aoEscolher, cores, tamanho }: { atual?: string; aoEscolher: (cor: string) => void; cores: string[]; tamanho: number }) {
+// Converte cor HSL (matiz 0-360, intensidade e claridade 0-100) em #RRGGBB
+function hslParaHex(h: number, sPct: number, lPct: number): string {
+  const sat = sPct / 100, lum = lPct / 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = sat * Math.min(lum, 1 - lum);
+  const f = (n: number) => lum - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const x = (v: number) => Math.round(v * 255).toString(16).padStart(2, "0");
+  return `#${x(f(0))}${x(f(8))}${x(f(4))}`.toUpperCase();
+}
+
+function SeletorCorClara({ atual, aoEscolher, cores, tamanho, modo }: { atual?: string; aoEscolher: (cor: string) => void; cores: string[]; tamanho: number; modo: "fundo" | "letra" }) {
   const [aberta, setAberta] = useState(false);
+  // Fundo: cores claras (claridade alta). Letra: cores escuras (claridade baixa).
+  const minL = modo === "fundo" ? 55 : 8;
+  const maxL = modo === "fundo" ? 98 : 50;
+  const [matiz, setMatiz] = useState(0);
+  const [intens, setIntens] = useState(85);
+  const [clar, setClar] = useState(modo === "fundo" ? 88 : 30);
+  const criada = hslParaHex(matiz, intens, clar);
+  const trilho = (fundo: string): React.CSSProperties => ({ width: "100%", height: 22, borderRadius: 11, appearance: "none", WebkitAppearance: "none", background: fundo, border: "1.5px solid #9CA3AF", margin: 0 });
+  const rotulo = (t: string) => <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.7, margin: "8px 0 4px" }}>{t}</div>;
   return (
     <>
       <button
@@ -171,20 +190,49 @@ function SeletorCorClara({ atual, aoEscolher, cores, tamanho }: { atual?: string
         <Plus size={Math.round(tamanho * 0.55)} color="#1A1A2E" strokeWidth={3} />
       </button>
       {aberta && (
-        <div style={{ flexBasis: "100%", width: "100%", display: "flex", flexWrap: "wrap", gap: 8, padding: 8, borderRadius: 12, border: "1px dashed #9CA3AF" }}>
-          {cores.map((c) => (
+        <div style={{ flexBasis: "100%", width: "100%", padding: 8, borderRadius: 12, border: "1px dashed #9CA3AF", boxSizing: "border-box" }}>
+          <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.7, marginBottom: 6 }}>Cores prontas</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {cores.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { aoEscolher(c); setAberta(false); }}
+                aria-label={`Cor ${c}`}
+                style={{
+                  width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, background: c,
+                  border: atual === c ? "2.5px solid #2D9E7F" : "1.5px solid #9CA3AF",
+                }}
+              />
+            ))}
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.7, margin: "12px 0 0" }}>Criar a sua cor</div>
+          {rotulo("Cor")}
+          <input
+            type="range" min={0} max={359} value={matiz} onChange={(e) => setMatiz(Number(e.target.value))} aria-label="Cor"
+            style={trilho("linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)")}
+          />
+          {rotulo("Intensidade")}
+          <input
+            type="range" min={15} max={100} value={intens} onChange={(e) => setIntens(Number(e.target.value))} aria-label="Intensidade"
+            style={trilho(`linear-gradient(to right, ${hslParaHex(matiz, 15, clar)}, ${hslParaHex(matiz, 100, clar)})`)}
+          />
+          {rotulo(modo === "fundo" ? "Claridade (mais claro à direita)" : "Claridade (mais escuro à esquerda)")}
+          <input
+            type="range" min={minL} max={maxL} value={clar} onChange={(e) => setClar(Number(e.target.value))} aria-label="Claridade"
+            style={trilho(`linear-gradient(to right, ${hslParaHex(matiz, intens, minL)}, ${hslParaHex(matiz, intens, maxL)})`)}
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
+            <span aria-hidden style={{ width: 34, height: 34, borderRadius: 8, flexShrink: 0, background: criada, border: "1.5px solid #9CA3AF" }} />
             <button
-              key={c}
               type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { aoEscolher(c); setAberta(false); }}
-              aria-label={`Cor ${c}`}
-              style={{
-                width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, background: c,
-                border: atual === c ? "2.5px solid #2D9E7F" : "1.5px solid #9CA3AF",
-              }}
-            />
-          ))}
+              onClick={() => { aoEscolher(criada); setAberta(false); }}
+              style={{ flex: 1, minHeight: 36, borderRadius: 10, background: "#2D9E7F", color: "#FFF", fontWeight: 700, fontSize: 13 }}
+            >
+              Usar esta cor
+            </button>
+          </div>
         </div>
       )}
     </>
@@ -2200,7 +2248,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
 
   // Botão "+" colorido: abre a paleta do próprio app (tons claros no fundo, escuros na letra)
   const corLivre = (atual: string | undefined, aoEscolher: (cor: string) => void, tamanho = 30, cores = CORES_FUNDO_CLARAS) => (
-    <SeletorCorClara atual={atual} aoEscolher={aoEscolher} tamanho={tamanho} cores={cores} />
+    <SeletorCorClara atual={atual} aoEscolher={aoEscolher} tamanho={tamanho} cores={cores} modo={cores === CORES_LETRA_ESCURAS ? "letra" : "fundo"} />
   );
   // Mostra, selecionada, a cor escolhida pelo "+" (que não está entre as cores prontas)
   const corPersonalizada = (atual: string | undefined, prontas: string[], tamanho = 30) =>
