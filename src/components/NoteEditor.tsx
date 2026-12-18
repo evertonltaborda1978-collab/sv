@@ -138,6 +138,58 @@ export const TABLE_BOX_COLORS = [
   "#FFADAD", "#FFD6A5", "#FFF3B0", "#CAFFBF", "#D4F1F4", "#BDE0FE", "#E8D5F5", "#D9D9D9",
 ];
 
+// Paletas do botão "+" (do próprio app, no lugar da tela "Selecionar cor" do Android)
+const CORES_FUNDO_CLARAS = [
+  "#FFFFFF", "#FFF0F0", "#FFE3E3", "#FFEAF2", "#FBE4F6", "#F1E8FC",
+  "#E9ECFD", "#E3F1FD", "#E0F7FA", "#E1F6EF", "#E8F8E4", "#F1F8DC",
+  "#FCFADB", "#FFF6D6", "#FFEFD9", "#FFE8DC", "#F6EDE6", "#F0F2F4",
+];
+const CORES_LETRA_ESCURAS = [
+  "#000000", "#37474F", "#5D4037", "#7F1D1D", "#B71C1C", "#880E4F",
+  "#4A148C", "#1A237E", "#0D47A1", "#006064", "#004D40", "#1B5E20",
+  "#33691E", "#827717", "#E65100", "#BF360C", "#424242", "#263238",
+];
+
+function SeletorCorClara({ atual, aoEscolher, cores, tamanho }: { atual?: string; aoEscolher: (cor: string) => void; cores: string[]; tamanho: number }) {
+  const [aberta, setAberta] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setAberta((v) => !v)}
+        title="Mais cores"
+        aria-label="Mais cores"
+        aria-expanded={aberta}
+        style={{
+          width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, padding: 0,
+          display: "flex", alignItems: "center", justifyContent: "center", border: "1.5px solid #9CA3AF",
+          background: "conic-gradient(#fecaca, #fde68a, #d9f99d, #a7f3d0, #bae6fd, #ddd6fe, #fbcfe8, #fecaca)",
+        }}
+      >
+        <Plus size={Math.round(tamanho * 0.55)} color="#1A1A2E" strokeWidth={3} />
+      </button>
+      {aberta && (
+        <div style={{ flexBasis: "100%", width: "100%", display: "flex", flexWrap: "wrap", gap: 8, padding: 8, borderRadius: 12, border: "1px dashed #9CA3AF" }}>
+          {cores.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { aoEscolher(c); setAberta(false); }}
+              aria-label={`Cor ${c}`}
+              style={{
+                width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, background: c,
+                border: atual === c ? "2.5px solid #2D9E7F" : "1.5px solid #9CA3AF",
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 // Letra que combina com um fundo qualquer: escura em fundo claro, branca em fundo escuro (vale também para as cores escolhidas pelo "+")
 export function corTextoSobre(hex?: string): string {
   const m = hex && /^#([0-9a-fA-F]{6})$/.exec(hex);
@@ -2144,25 +2196,9 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // Tela estreita (iPhone pequeno): os botões encurtam o nome para caber numa linha só
   const telaPequena = typeof window !== "undefined" && window.innerWidth < 350;
 
-  // Botão "+" colorido: abre o seletor de cores do aparelho, para escolher QUALQUER cor.
-  const corLivre = (atual: string | undefined, aoEscolher: (cor: string) => void, tamanho = 30) => (
-    <label
-      title="Escolher outra cor"
-      aria-label="Escolher outra cor"
-      style={{
-        position: "relative", width: tamanho, height: tamanho, borderRadius: "50%", flexShrink: 0, overflow: "hidden",
-        display: "flex", alignItems: "center", justifyContent: "center", border: "1.5px solid #9CA3AF",
-        background: "conic-gradient(#f87171, #fbbf24, #a3e635, #34d399, #38bdf8, #a78bfa, #f472b6, #f87171)",
-      }}
-    >
-      <Plus size={Math.round(tamanho * 0.55)} color="#FFFFFF" strokeWidth={3} style={{ pointerEvents: "none", filter: "drop-shadow(0 0 2px rgba(0,0,0,0.7))" }} />
-      <input
-        type="color"
-        value={atual && /^#[0-9a-fA-F]{6}$/.test(atual) ? atual : "#FFFFFF"}
-        onChange={(e) => aoEscolher(e.target.value)}
-        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer" }}
-      />
-    </label>
+  // Botão "+" colorido: abre a paleta do próprio app (tons claros no fundo, escuros na letra)
+  const corLivre = (atual: string | undefined, aoEscolher: (cor: string) => void, tamanho = 30, cores = CORES_FUNDO_CLARAS) => (
+    <SeletorCorClara atual={atual} aoEscolher={aoEscolher} tamanho={tamanho} cores={cores} />
   );
   // Mostra, selecionada, a cor escolhida pelo "+" (que não está entre as cores prontas)
   const corPersonalizada = (atual: string | undefined, prontas: string[], tamanho = 30) =>
@@ -2614,7 +2650,9 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // Vira true quando você toca no campo da conta para posicionar o cursor de propósito (aí a vírgula automática não mexe no meio)
   const cursorTocadoRef = useRef(false);
   const [calcVirgulaAuto, setCalcVirgulaAuto] = useState<boolean>(() => {
-    try { return localStorage.getItem("calc_virgula_auto") !== "0"; } catch { return true; }
+    // Sempre ligada: apaga a escolha antiga "desligada" que podia ter ficado guardada no aparelho
+    try { localStorage.removeItem("calc_virgula_auto"); } catch { /* sem storage */ }
+    return true;
   });
   // Teclado próprio do app (números e operações) no lugar do teclado do celular ao tocar no valor
   const [tecladoProprio, setTecladoProprio] = useState<boolean>(() => {
@@ -5671,7 +5709,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                   />
                                 ))}
                                 {corPersonalizada(block.tableText, TEXT_COLORS)}
-                                {corLivre(block.tableText, (c) => updateTableStyle(idx, { tableText: c }))}
+                                {corLivre(block.tableText, (c) => updateTableStyle(idx, { tableText: c }), 30, CORES_LETRA_ESCURAS)}
                               </div>
                               <button
                                 onClick={() => { updateTableStyle(idx, { tableBg: undefined, tableText: undefined }, { limparLinhas: true }); setTableBrush(null); }}
