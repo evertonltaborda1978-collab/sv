@@ -5674,7 +5674,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                             <div
                               style={{
                                 position: "fixed", top: tableBrush.top, left: tableBrush.left, zIndex: 95, width: 268,
-                                maxHeight: Math.max(160, window.innerHeight - tableBrush.top - 12), overflowY: "auto",
+                                maxHeight: `calc(${Math.max(160, window.innerHeight - tableBrush.top - 84)}px - env(safe-area-inset-bottom, 0px))`, overflowY: "auto",
                                 background: isDark ? "#2F2F2F" : "#FFFFFF", borderRadius: 16, padding: 12,
                                 boxShadow: "0 8px 28px rgba(0,0,0,0.25)",
                                 color: isDark ? "#FFF" : "#1A1A2E",
@@ -5818,13 +5818,16 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 Voltar ao padrão
                               </button>
                               </>
-                              <button
-                                onClick={() => setTableBrush(null)}
-                                className="w-full rounded-xl text-sm font-bold"
-                                style={{ minHeight: 44, marginTop: 10, background: "#2D9E7F", color: "#FFF" }}
-                              >
-                                Pronto
-                              </button>
+                              {/* Pronto sempre visível no pé do menu (as cores é que rolam) */}
+                              <div style={{ position: "sticky", bottom: -12, margin: "10px -12px -12px", padding: "8px 12px 12px", background: isDark ? "#2F2F2F" : "#FFFFFF", borderRadius: "0 0 16px 16px" }}>
+                                <button
+                                  onClick={() => setTableBrush(null)}
+                                  className="w-full rounded-xl text-sm font-bold"
+                                  style={{ minHeight: 44, background: "#2D9E7F", color: "#FFF" }}
+                                >
+                                  Pronto
+                                </button>
+                              </div>
                             </div>
                           </>,
                           document.body
