@@ -97,6 +97,7 @@ export interface TableItem {
   valor: string; // ex: "150", "-100", "-10%", "5%"
   marcado: boolean;
   bg?: string; // cor de fundo só desta linha da Tabela Manual (padrão: sem cor)
+  text?: string; // cor da letra só desta linha (padrão: automática)
   // Só existe quando a calculadora 🧮 foi usada nesta linha. Digitar o valor direto apaga isto.
   calc?: { historico: { expressao: string; resultado: number }[] };
 }
@@ -2193,6 +2194,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   const [sizeMenu, setSizeMenu] = useState<{ top: number; left: number } | null>(null);
   // Menu do pincel da Tabela Manual (cor da caixa e da letra): qual tabela e onde abrir na tela
   const [tableBrush, setTableBrush] = useState<{ idx: number; itemId?: string; top: number; left: number } | null>(null);
+  const [brushSel, setBrushSel] = useState<string[]>([]); // linhas marcadas no menu de cores da tabela
   // Tela estreita (iPhone pequeno): os botões encurtam o nome para caber numa linha só
   const telaPequena = typeof window !== "undefined" && window.innerWidth < 350;
 
@@ -3841,8 +3843,21 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
         next[blockIdx] = {
           ...b,
           ...updates,
-          ...(opts?.limparLinhas && b.tableItems ? { tableItems: b.tableItems.map((it) => ({ ...it, bg: undefined })) } : {}),
+          ...(opts?.limparLinhas && b.tableItems ? { tableItems: b.tableItems.map((it) => ({ ...it, bg: undefined, text: undefined })) } : {}),
         };
+      }
+      pushHistory(next);
+      return next;
+    });
+  };
+
+  // Cor de fundo e/ou da letra SÓ das linhas escolhidas no menu do pincel (chave presente com undefined = tira a cor)
+  const updateTableRows = (blockIdx: number, ids: string[], patch: { bg?: string; text?: string }) => {
+    setBlocks((prev) => {
+      const next = [...prev];
+      const b = next[blockIdx];
+      if (b?.type === "table" && b.tableItems) {
+        next[blockIdx] = { ...b, tableItems: b.tableItems.map((it) => (ids.includes(it.id) ? { ...it, ...patch } : it)) };
       }
       pushHistory(next);
       return next;
@@ -5588,6 +5603,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                             onClick={(e) => {
                               if (tableBrush?.idx === idx) { setTableBrush(null); return; }
                               const r = e.currentTarget.getBoundingClientRect();
+                              setBrushSel([]);
                               setTableBrush({ idx, top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 276)) });
                             }}
                             title="Cores da tabela"
@@ -5617,57 +5633,108 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                               }}
                             >
                               {(() => {
-                                const ativaItem = block.tableItems?.find((it) => it.id === (tableBrush.itemId ?? linhaAtivaId));
+                                const itens = block.tableItems ?? [];
+                                const sel = itens.filter((it) => brushSel.includes(it.id));
+                                const ids = sel.map((it) => it.id);
+                                const todas = itens.length > 0 && sel.length === itens.length;
+                                const fundoComum = sel.length > 0 && sel.every((it) => it.bg === sel[0].bg) ? sel[0].bg : undefined;
+                                const letraComum = sel.length > 0 && sel.every((it) => it.text === sel[0].text) ? sel[0].text : undefined;
+                                const cinza = isDark ? "rgba(255,255,255,0.1)" : "#F3F4F6";
+                                const titulo = (t: string) => <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>{t}</div>;
                                 return (
                                   <>
-                                    <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>
-                                      Cor da linha{ativaItem ? `: ${ativaItem.nome.trim() || "sem nome"}` : ""}
-                                    </div>
-                                    {ativaItem ? (
-                                      <>
-                                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                                    {titulo("Escolha as linhas")}
+                                    <button
+                                      onClick={() => setBrushSel(todas ? [] : itens.map((it) => it.id))}
+                                      className="w-full rounded-xl text-sm font-semibold"
+                                      style={{ minHeight: 36, marginBottom: 8, background: todas ? "#2D9E7F" : cinza, color: todas ? "#FFF" : (isDark ? "#FFF" : "#1A1A2E") }}
+                                    >
+                                      {todas ? "Todas marcadas (tocar para desmarcar)" : "Marcar todas as linhas"}
+                                    </button>
+                                    <div style={{ maxHeight: 150, overflowY: "auto", marginBottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+                                      {itens.map((it) => {
+                                        const marcada = brushSel.includes(it.id);
+                                        return (
                                           <button
-                                            onClick={() => updateTableItem(idx, ativaItem.id, { bg: undefined })}
+                                            key={it.id}
+                                            onClick={() => setBrushSel((p) => (p.includes(it.id) ? p.filter((x) => x !== it.id) : [...p, it.id]))}
+                                            aria-pressed={marcada}
+                                            style={{
+                                              display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 10, textAlign: "left",
+                                              border: marcada ? "2px solid #2D9E7F" : "1.5px solid #BDBDBD", background: "transparent", color: "inherit",
+                                            }}
+                                          >
+                                            <span style={{ width: 18, height: 18, borderRadius: 5, flexShrink: 0, background: marcada ? "#2D9E7F" : "transparent", border: "1.5px solid #2D9E7F", color: "#FFF", fontSize: 12, lineHeight: "15px", textAlign: "center", fontWeight: 800 }}>{marcada ? "✓" : ""}</span>
+                                            <span aria-hidden style={{ width: 16, height: 16, borderRadius: "50%", flexShrink: 0, background: it.bg || "#FFFFFF", border: "1.5px solid #BDBDBD" }} />
+                                            <span style={{ fontSize: 13, minWidth: 0, flex: 1 }} className="truncate">{it.nome.trim() || "sem nome"}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    {sel.length === 0 ? (
+                                      <div style={{ fontSize: 13, opacity: 0.7, marginBottom: 14 }}>
+                                        Marque as linhas acima para escolher a cor da linha e a cor da letra.
+                                      </div>
+                                    ) : (
+                                      <>
+                                        {titulo(`Cor da linha (${sel.length} ${sel.length === 1 ? "marcada" : "marcadas"})`)}
+                                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                                          <button
+                                            onClick={() => updateTableRows(idx, ids, { bg: undefined })}
                                             aria-label="Linha sem cor"
                                             title="Linha sem cor"
                                             style={{
                                               width: 30, height: 30, borderRadius: "50%",
                                               background: "linear-gradient(135deg, #fff 44%, #E53935 44%, #E53935 56%, #fff 56%)",
-                                              border: !ativaItem.bg ? "2.5px solid #1A1A2E" : "1.5px solid #BDBDBD",
+                                              border: sel.every((it) => !it.bg) ? "2.5px solid #1A1A2E" : "1.5px solid #BDBDBD",
                                             }}
                                           />
                                           {TABLE_BOX_COLORS.map((c) => (
                                             <button
                                               key={c}
-                                              onClick={() => updateTableItem(idx, ativaItem.id, { bg: c })}
+                                              onClick={() => updateTableRows(idx, ids, { bg: c })}
                                               aria-label={`Cor da linha ${c}`}
                                               style={{
                                                 width: 30, height: 30, borderRadius: "50%", background: c,
-                                                border: ativaItem.bg === c ? "2.5px solid #1A1A2E" : "1.5px solid #BDBDBD",
+                                                border: fundoComum === c ? "2.5px solid #1A1A2E" : "1.5px solid #BDBDBD",
                                               }}
                                             />
                                           ))}
-                                          {corPersonalizada(ativaItem.bg, TABLE_BOX_COLORS)}
-                                          {corLivre(ativaItem.bg, (c) => updateTableItem(idx, ativaItem.id, { bg: c }))}
+                                          {corPersonalizada(fundoComum, TABLE_BOX_COLORS)}
+                                          {corLivre(fundoComum, (c) => updateTableRows(idx, ids, { bg: c }))}
                                         </div>
-                                        <button
-                                          onClick={() => updateTableRowsBg(idx, ativaItem.bg)}
-                                          disabled={!ativaItem.bg}
-                                          className="w-full rounded-xl text-sm font-semibold"
-                                          style={{ minHeight: 36, marginBottom: 14, opacity: ativaItem.bg ? 1 : 0.45, background: isDark ? "rgba(255,255,255,0.1)" : "#F3F4F6", color: isDark ? "#FFF" : "#1A1A2E" }}
-                                        >
-                                          Usar essa cor em todas as linhas
-                                        </button>
+                                        {titulo("Cor da letra das linhas marcadas")}
+                                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                                          <button
+                                            onClick={() => updateTableRows(idx, ids, { text: undefined })}
+                                            aria-label="Letra automática"
+                                            title="Letra automática"
+                                            style={{
+                                              width: 30, height: 30, borderRadius: "50%", fontSize: 13, fontWeight: 800, background: cinza, color: "inherit",
+                                              border: sel.every((it) => !it.text) ? "2.5px solid #2D9E7F" : "1.5px solid #BDBDBD",
+                                            }}
+                                          >
+                                            A
+                                          </button>
+                                          {TEXT_COLORS.map((c) => (
+                                            <button
+                                              key={c}
+                                              onClick={() => updateTableRows(idx, ids, { text: c })}
+                                              aria-label={`Cor da letra ${c}`}
+                                              style={{
+                                                width: 30, height: 30, borderRadius: "50%", background: c,
+                                                border: letraComum === c ? "2.5px solid #2D9E7F" : "1.5px solid #BDBDBD",
+                                              }}
+                                            />
+                                          ))}
+                                          {corPersonalizada(letraComum, TEXT_COLORS)}
+                                          {corLivre(letraComum, (c) => updateTableRows(idx, ids, { text: c }), 30, CORES_LETRA_ESCURAS)}
+                                        </div>
                                       </>
-                                    ) : (
-                                      <div style={{ fontSize: 13, opacity: 0.7, marginBottom: 14 }}>
-                                        Toque numa linha da tabela e depois no pincel para escolher a cor dela.
-                                      </div>
                                     )}
                                   </>
                                 );
                               })()}
-                              {!tableBrush.itemId && (
                               <>
                               <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>Cor da caixa</div>
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
@@ -5695,31 +5762,14 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 {corPersonalizada(block.tableBg, TABLE_BOX_COLORS)}
                                 {corLivre(block.tableBg, (c) => updateTableStyle(idx, { tableBg: c }))}
                               </div>
-                              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, opacity: 0.7 }}>Cor da letra</div>
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
-                                {TEXT_COLORS.map((c) => (
-                                  <button
-                                    key={c}
-                                    onClick={() => updateTableStyle(idx, { tableText: c })}
-                                    aria-label={`Cor da letra ${c}`}
-                                    style={{
-                                      width: 30, height: 30, borderRadius: "50%", background: c,
-                                      border: block.tableText === c ? "2.5px solid #2D9E7F" : "1.5px solid #BDBDBD",
-                                    }}
-                                  />
-                                ))}
-                                {corPersonalizada(block.tableText, TEXT_COLORS)}
-                                {corLivre(block.tableText, (c) => updateTableStyle(idx, { tableText: c }), 30, CORES_LETRA_ESCURAS)}
-                              </div>
                               <button
-                                onClick={() => { updateTableStyle(idx, { tableBg: undefined, tableText: undefined }, { limparLinhas: true }); setTableBrush(null); }}
+                                onClick={() => { updateTableStyle(idx, { tableBg: undefined, tableText: undefined }, { limparLinhas: true }); setBrushSel([]); setTableBrush(null); }}
                                 className="w-full rounded-xl text-sm font-semibold"
                                 style={{ minHeight: 40, background: isDark ? "rgba(255,255,255,0.1)" : "#F3F4F6", color: isDark ? "#FFF" : "#1A1A2E" }}
                               >
                                 Voltar ao padrão
                               </button>
                               </>
-                              )}
                               <button
                                 onClick={() => setTableBrush(null)}
                                 className="w-full rounded-xl text-sm font-bold"
@@ -5753,7 +5803,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           const checkSize = 26;
                           return block.tableItems.map((item) => {
                           // Cores desta linha (sem escolha = visual de sempre)
-                          const rText = item.bg ? (block.tableText || corTextoSobre(item.bg)) : tText;
+                          const rText = item.text || (item.bg ? (block.tableText || corTextoSobre(item.bg)) : tText);
                           const rMuted = item.bg ? (corTextoSobre(item.bg) === "#FFFFFF" ? "rgba(255,255,255,0.75)" : "rgba(26,26,46,0.65)") : tMuted;
                           const ehPct = tableValorEhPorcentagem(item.valor);
                           const numero = tableValorParaNumero(item.valor);
@@ -5794,36 +5844,6 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                                 maxWidth: "100%",
                               }}
                             >
-                              {/* Lápis no cantinho esquerdo de cima de CADA linha: cor só desta linha (aparece ao editar; some no modo visualização) */}
-                              {!readOnly && (
-                                <button
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (tableBrush?.idx === idx && tableBrush.itemId === item.id) { setTableBrush(null); return; }
-                                    const r = e.currentTarget.getBoundingClientRect();
-                                    const alturaMenu = 330;
-                                    const top = r.bottom + 6 + alturaMenu > window.innerHeight ? Math.max(8, r.top - alturaMenu - 6) : r.bottom + 6;
-                                    setTableBrush({ idx, itemId: item.id, top, left: Math.max(8, Math.min(r.left, window.innerWidth - 276)) });
-                                  }}
-                                  aria-label="Cor desta linha"
-                                  title="Cor desta linha"
-                                  style={{
-                                    position: "absolute", top: -16, left: 4, width: 28, height: 28, zIndex: 3,
-                                    display: "flex", alignItems: "center", justifyContent: "center", background: "transparent",
-                                  }}
-                                >
-                                  <span
-                                    style={{
-                                      width: 22, height: 22, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center",
-                                      background: item.bg || "#FFFFFF", color: "#1A1A2E",
-                                      border: `1.5px solid ${theme.borderAccent}`, boxShadow: "0 1px 4px rgba(0,0,0,0.2)",
-                                    }}
-                                  >
-                                    <Pencil size={12} />
-                                  </span>
-                                </button>
-                              )}
                               {/* Linha principal (flexbox): ✓ | nome (flex-1) | 🧮 + valor | 🗑 */}
                               <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", minWidth: 0 }}>
                               <button
