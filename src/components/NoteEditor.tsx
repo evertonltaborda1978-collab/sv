@@ -2243,6 +2243,8 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // Menu do pincel da Tabela Manual (cor da caixa e da letra): qual tabela e onde abrir na tela
   const [tableBrush, setTableBrush] = useState<{ idx: number; itemId?: string; top: number; left: number } | null>(null);
   const [brushSel, setBrushSel] = useState<string[]>([]); // linhas marcadas no menu de cores da tabela
+  const [brushPad, setBrushPad] = useState(false); // espaço extra no fim da nota para a tabela poder subir até o topo
+  useEffect(() => { if (!tableBrush) setBrushPad(false); }, [tableBrush]);
   // Tela estreita (iPhone pequeno): os botões encurtam o nome para caber numa linha só
   const telaPequena = typeof window !== "undefined" && window.innerWidth < 350;
 
@@ -5292,6 +5294,7 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
             onWheel={onBodyWheel}
             className="flex-1 min-h-0 overflow-y-auto px-4"
             style={{
+              paddingBottom: brushPad || tableBrush ? "70vh" : undefined,
               background: `repeating-linear-gradient(to bottom, transparent, transparent 31px, ${theme.lines} 32px)`,
               backgroundPosition: "0 0",
               transition: "background 0.3s ease",
@@ -5650,9 +5653,19 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                           <button
                             onClick={(e) => {
                               if (tableBrush?.idx === idx) { setTableBrush(null); return; }
-                              const r = e.currentTarget.getBoundingClientRect();
+                              const el = e.currentTarget;
                               setBrushSel([]);
-                              setTableBrush({ idx, top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 276)) });
+                              setBrushPad(true); // abre espaço no fim da nota para dar para rolar
+                              // Espera o espaço aparecer, leva a tabela para o topo da tela e só então abre o menu logo abaixo
+                              requestAnimationFrame(() => requestAnimationFrame(() => {
+                                const cont = scrollContainerRef.current;
+                                if (cont) {
+                                  const delta = el.getBoundingClientRect().top - (cont.getBoundingClientRect().top + 8);
+                                  cont.scrollTop = Math.max(0, cont.scrollTop + delta);
+                                }
+                                const r = el.getBoundingClientRect();
+                                setTableBrush({ idx, top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 276)) });
+                              }));
                             }}
                             title="Cores da tabela"
                             aria-label="Cores da tabela"
