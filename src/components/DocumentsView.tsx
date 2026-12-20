@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Capacitor } from "@capacitor/core";
-import { App as CapacitorApp } from "@capacitor/app";
 import { ArrowLeft } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "@/hooks/use-toast";
+import { useBackLayer } from "@/lib/backStack";
 import {
   DocItem, IncomingPdf, MAX_DOC_BYTES,
   addPdf, addPdfFromNative, formatSize, loadDocs, openDoc, removeDoc, renameDoc, shareDoc, syncDocsIndex, syncPendingDocs,
@@ -72,14 +71,11 @@ export function DocumentsView({ incoming, onIncomingDone, onClose }: Props) {
     };
   }, [uid]);
 
-  // Botão voltar do Android fecha só esta tela
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    const sub = CapacitorApp.addListener("backButton", () => onCloseRef.current());
-    return () => {
-      sub.then((s) => s.remove());
-    };
-  }, []);
+  // Botão voltar do Android (v6.09): usa a pilha do app, sem listener próprio.
+  // Primeiro fecha a janela de excluir/renomear (se aberta), depois esta tela.
+  useBackLayer(true, "documentos", () => onCloseRef.current());
+  useBackLayer(!!confirmId, "documentos-confirmar-excluir", () => setConfirmId(null));
+  useBackLayer(!!renameId, "documentos-renomear", () => setRenameId(null));
 
   // PDFs que chegaram de outro app (Compartilhar)
   useEffect(() => {

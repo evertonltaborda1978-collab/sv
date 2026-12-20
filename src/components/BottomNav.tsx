@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { StickyNote, Calendar, MapPin, Shield, CloudSun, Fuel, Pill, MoreHorizontal } from "lucide-react";
 import type { AppPermissions } from "@/contexts/AuthContext";
+import { useBackLayer } from "@/lib/backStack";
 
 type Tab = "notes" | "calendar" | "weather" | "location" | "devices" | "fuel" | "medication";
 
@@ -41,6 +42,9 @@ export function BottomNav({ active, onChange, permissions }: BottomNavProps) {
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
   }, [showMore]);
+
+  // O voltar do Android fecha primeiro o menu "Mais" (v6.09)
+  useBackLayer(showMore, "menu-mais-abas", () => setShowMore(false));
 
   const handleSelect = (id: Tab) => {
     onChange(id);

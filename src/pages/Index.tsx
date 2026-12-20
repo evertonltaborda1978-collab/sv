@@ -7,6 +7,7 @@ import { NotesView } from "@/components/NotesView";
 import { SnoozeAlert } from "@/components/SnoozeAlert";
 import { MonthEventsPopup } from "@/components/MonthEventsPopup";
 import { DeviceLabelModal } from "@/components/local/DeviceLabelModal";
+import { useBackLayer } from "@/lib/backStack";
 
 // Carregadas só quando a aba é aberta pela primeira vez (em vez de tudo de
 // uma vez ao abrir o app) — deixa o app inicial mais leve e rápido,
@@ -65,9 +66,8 @@ const Index = () => {
   const [tab, setTab] = useState<Tab>("notes");
   const tabHistoryRef = useRef<Tab[]>([]);
   const tabRef = useRef<Tab>("notes");
-  const [activeModal, setActiveModal] = useState<string | null>(null);
-  const activeModalRef = useRef<string | null>(null);
-  const onModalCloseRef = useRef<(() => void) | null>(null);
+  // Pilha de telas/janelas abertas (v6.09): o voltar do Android fecha sempre a ultima.
+  const modalStackRef = useRef<{ id: string; onClose: () => void }[]>([]);
   const { loading: notasCarregando, notes, addNote, deleteNote, restoreNote, permanentDeleteNote, emptyTrash, updateNote, setNoteReminder, togglePinNote, reorderPinnedNote, lockNoteWithPin, unlockNoteWithPin, verifyNotePin, syncStatus, unsyncedCount, lastSyncError, draftCount, exportBackup, importBackup, shouldRemindBackup, reminderAlert, dismissReminderAlert, snoozeReminderAlert, trashedNotes, refreshNotes } = useNotes();
   const { appointments, trashedAppointments, addAppointment, updateAppointment, deleteAppointment, restoreAppointment, permanentDeleteAppointment, emptyAppointmentTrash, activeAlert, dismissAlert, snoozeAlert, fetchAppointments } = useAppointments();
   const { medicationAlert, dismissMedicationAlert, snoozeMedicationAlert } = useMedicationAlerts();
@@ -208,10 +208,11 @@ const Index = () => {
     const handlePopState = () => {
       window.history.pushState(SENTINEL, "");
 
-      if (activeModalRef.current && onModalCloseRef.current) {
-        onModalCloseRef.current();
-        activeModalRef.current = null;
-        setActiveModal(null);
+      // Fecha so a ultima tela aberta. Quem fecha tira a si mesmo da pilha
+      // (ao desmontar ou pelo botao devolvido por __registerModal).
+      const stack = modalStackRef.current;
+      if (stack.length > 0) {
+        stack[stack.length - 1].onClose();
         return;
       }
 
@@ -367,23 +368,30 @@ const Index = () => {
   };
 
   useEffect(() => {
+    // Registra uma tela/janela aberta no topo da pilha e devolve a funcao que a tira.
+    // Registrar de novo um nome que ja esta na pilha (como a nota depois de fechar a
+    // foto ampliada) descarta o que estava por cima dele.
     (window as any).__registerModal = (id: string, onClose: () => void) => {
-      activeModalRef.current = id;
-      onModalCloseRef.current = onClose;
-      setActiveModal(id);
+      const entry = { id, onClose };
+      const stack = modalStackRef.current;
+      const idx = stack.findIndex((e) => e.id === id);
+      modalStackRef.current = idx >= 0 ? [...stack.slice(0, idx), entry] : [...stack, entry];
       window.history.pushState({ modal: id }, "");
+      return () => {
+        modalStackRef.current = modalStackRef.current.filter((e) => e !== entry);
+      };
     };
+    // Jeito antigo (editor de nota, relatorios, aviso do mes, Agenda e Local): sem
+    // saber quem chamou, tira a ultima tela da pilha.
     (window as any).__unregisterModal = () => {
-      activeModalRef.current = null;
-      onModalCloseRef.current = null;
-      setActiveModal(null);
+      modalStackRef.current = modalStackRef.current.slice(0, -1);
     };
     // Usado pelo listener global do botão de voltar do Android (App.tsx):
     // diz se ainda tem "pra onde voltar" dentro do app (uma tela cheia
     // aberta, ou histórico de abas) — só assim ele sabe se deve navegar
     // pra trás ou já pedir confirmação pra sair do app.
     (window as any).__canAppGoBack = () =>
-      !!activeModalRef.current || tabHistoryRef.current.length > 0;
+      modalStackRef.current.length > 0 || tabHistoryRef.current.length > 0;
     return () => {
       delete (window as any).__registerModal;
       delete (window as any).__unregisterModal;
@@ -418,11 +426,10 @@ const Index = () => {
 
   // Administração abre como tela cheia por cima do app (sem depender de
   // rota) e o botão físico de voltar do Android fecha só ela.
-  useEffect(() => {
-    if (!showAdmin) return;
-    (window as any).__registerModal?.("admin", () => setShowAdmin(false));
-    return () => { (window as any).__unregisterModal?.(); };
-  }, [showAdmin]);
+  useBackLayer(showAdmin, "admin", () => setShowAdmin(false));
+  // Menu "..." e Apoiar via PIX tambem fecham pelo voltar do Android (v6.09).
+  useBackLayer(showBackupMenu, "menu-opcoes-extras", () => setShowBackupMenu(false));
+  useBackLayer(showPix, "apoiar-pix", () => setShowPix(false));
 
   const signalInfo = (() => {
     if (!isOnline || syncStatus === "offline") {
@@ -791,4 +798,3 @@ const Index = () => {
 };
 
 export default Index;
-

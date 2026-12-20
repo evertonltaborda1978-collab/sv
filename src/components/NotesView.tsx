@@ -7,6 +7,7 @@ import { TrashView } from "./TrashView";
 import { Note, SyncStatus } from "@/hooks/useNotes";
 import { Search, Mic, MicOff, Trash2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
+import { useBackLayer } from "@/lib/backStack";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
   Dialog,
@@ -84,6 +85,13 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
   const [lockNote, setLockNote] = useState<Note | null>(null);
   const [lockMode, setLockMode] = useState<"set" | "unlock" | "manage">("set");
   const [pendingUnlockNote, setPendingUnlockNote] = useState<Note | null>(null);
+
+  // Botão voltar do Android (v6.09): fecha primeiro estas janelas, uma por vez.
+  // Lixeira e Documentos se registram dentro das próprias telas; o editor de nota
+  // e os relatórios já se registravam sozinhos.
+  useBackLayer(!!confirmDeleteId, "notas-confirmar-excluir", () => setConfirmDeleteId(null));
+  useBackLayer(!!reminderNote, "notas-lembrete", () => setReminderNote(null));
+  useBackLayer(!!lockNote, "notas-bloqueio", () => { setLockNote(null); setPendingUnlockNote(null); });
 
   const [fontSize, setFontSize] = useState<"sm" | "md" | "lg" | "xl">(() => {
     return (localStorage.getItem("notes_font_size") as "sm" | "md" | "lg" | "xl") || "md";

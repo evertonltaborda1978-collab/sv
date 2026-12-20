@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
+import { useBackLayer } from "@/lib/backStack";
 
 interface TrashViewProps {
   type: "notes" | "appointments";
@@ -41,6 +42,12 @@ export function TrashView({
 }: TrashViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmEmptyAll, setConfirmEmptyAll] = useState(false);
+
+  // Botão voltar do Android (v6.09): fecha primeiro as janelas de confirmação e
+  // depois a Lixeira (volta para a lista). Vale para a lixeira das Notas e da Agenda.
+  useBackLayer(true, "lixeira", onBack);
+  useBackLayer(!!confirmDeleteId, "lixeira-confirmar-excluir", () => setConfirmDeleteId(null));
+  useBackLayer(confirmEmptyAll, "lixeira-confirmar-esvaziar", () => setConfirmEmptyAll(false));
 
   const items = type === "notes"
     ? trashedNotes.map((n) => ({ id: n.id, title: n.title || "Sem título", deletedAt: n.deletedAt!, type: "note" as const }))

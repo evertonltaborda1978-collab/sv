@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
+import { useBackLayer } from "@/lib/backStack";
 import { TrashView } from "./TrashView";
 import { cn } from "@/lib/utils";
 import { ALERT_SOUND_OPTIONS, playAlertSoundPreview, type AlertSoundId } from "@/lib/alertSound";
@@ -58,6 +59,9 @@ export function CalendarView({ appointments, onAdd, onUpdate, onDelete, trashedA
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmDeleteTitle, setConfirmDeleteTitle] = useState("");
   const [monthNav, setMonthNav] = useState(new Date());
+  // Botão voltar do Android (v6.09): fecha primeiro a janela de excluir compromisso.
+  // A Lixeira da Agenda se registra dentro da própria tela (TrashView).
+  useBackLayer(!!confirmDeleteId, "agenda-confirmar-excluir", () => setConfirmDeleteId(null));
 
   const { connected, loading: gcLoading, googleEvents, syncing, connect, disconnect, fetchEvents, pushEvent } = useGoogleCalendar();
 
