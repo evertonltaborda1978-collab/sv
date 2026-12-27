@@ -64,6 +64,7 @@ import {
   ChevronUp,
   Maximize2,
   Minimize2,
+  Languages,
 } from "lucide-react";
 import {
   Dialog,
@@ -82,6 +83,7 @@ import { useSpeech } from "@/hooks/useSpeech";
 import { ReadAlongView } from "@/components/ReadAlongView";
 import { buildReadDoc, type ReadDoc } from "@/lib/readAlong";
 import { evaluateExpression } from "@/lib/moneyCalc";
+import { TranslateModal } from "@/components/TranslateModal";
 
 // ── Types ──────────────────────────────────────────────
 export interface ChecklistItem {
@@ -2238,6 +2240,11 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
   // Menu "•••" que esconde a barra de ferramentas (cor, copiar, tema, tamanho de
   // fonte, formatação de texto etc.), deixando só uma linha limpa pra digitar.
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  // Janela "Traduzir" (inglês <-> português): sempre começa fechada.
+  const [showTranslate, setShowTranslate] = useState(false);
+  useEffect(() => {
+    if (!open) setShowTranslate(false);
+  }, [open]);
   // Menu de tamanho da letra (botão "A" da linha de ferramentas): guarda onde abrir na tela
   const [sizeMenu, setSizeMenu] = useState<{ top: number; left: number } | null>(null);
   // Menu do pincel da Tabela Manual (cor da caixa e da letra): qual tabela e onde abrir na tela
@@ -3984,6 +3991,23 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
     }
   };
 
+  // Coloca a tradução no fim da nota (fica salva e abre sem internet).
+  const colocarTraducaoNaNota = (texto: string) => {
+    setBlocks((prev) => {
+      const next = [...prev];
+      const ultimo = next[next.length - 1];
+      if (ultimo && ultimo.type === "text" && !ultimo.content?.trim() && !ultimo.contentHtml?.trim()) {
+        next[next.length - 1] = { ...ultimo, content: texto, contentHtml: undefined };
+      } else {
+        next.push({ type: "text", content: texto });
+      }
+      // sempre sobra uma linha vazia no fim, para continuar digitando
+      next.push({ type: "text", content: "" });
+      pushHistory(next);
+      return next;
+    });
+  };
+
   const handleCopy = () => {
     const text = `${title}\n\n${blocksToPlainText(blocks)}`;
     navigator.clipboard.writeText(text);
@@ -4803,6 +4827,17 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
                   <Share2 size={22} />
                 </button>
               )}
+
+              {/* Traduzir — inglês <-> português (ler o que o amigo escreveu / escrever para ele) */}
+              <button
+                onClick={() => { setShowMoreMenu(false); setShowTranslate(true); }}
+                className="p-2 rounded-lg hover:bg-black/10 transition-all shrink-0 flex items-center justify-center"
+                title="Traduzir inglês / português"
+                aria-label="Traduzir inglês e português"
+                style={{ color: textColor, minWidth: 44, minHeight: 44 }}
+              >
+                <Languages size={22} />
+              </button>
 
               {/* Editar — em modo visualização */}
               {readOnly && editingNote && (
@@ -6689,6 +6724,15 @@ export function NoteEditor({ open, onOpenChange, editingNote, readOnly = false, 
             </div>
           )}
         </div>
+
+        {/* ── TRADUZIR (inglês <-> português) ── */}
+        <TranslateModal
+          open={showTranslate}
+          onClose={() => setShowTranslate(false)}
+          textoDaNota={showTranslate ? [title.trim(), blocksToPlainText(blocks)].filter((x) => x && x.trim()).join("\n\n") : ""}
+          podeInserir={!readOnly}
+          onInserir={colocarTraducaoNaNota}
+        />
 
         {/* ── SHARE MODAL ── */}
         {showShareModal && (
