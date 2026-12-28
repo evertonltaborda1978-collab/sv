@@ -8,6 +8,7 @@ import { Note, SyncStatus } from "@/hooks/useNotes";
 import { Search, Mic, MicOff, Trash2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { useBackLayer } from "@/lib/backStack";
+import { ClipboardNoteOffer, clipOfferLigado, definirClipOfferLigado } from "@/components/ClipboardNoteOffer";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import {
   Dialog,
@@ -79,6 +80,8 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
 
   const [editorReadOnly, setEditorReadOnly] = useState(true);
   const [showMenu, setShowMenu] = useState(false);
+  // Aviso "você copiou um texto, criar nota?" (v6.11): ligado/desligado, guardado no aparelho
+  const [clipLigado, setClipLigado] = useState<boolean>(() => clipOfferLigado());
   const menuRef = useRef<HTMLDivElement>(null);
 
   const [reminderNote, setReminderNote] = useState<Note | null>(null);
@@ -242,6 +245,16 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
     );
 
   const openNew = () => { setEditingNote(null); setEditorReadOnly(false); setDialogOpen(true); };
+
+  // Texto copiado de fora do app: abre uma nota NOVA já preenchida (guarda ao tocar no ✓),
+  // do mesmo jeito que o conteúdo compartilhado de outros apps.
+  const criarNotaDoTextoCopiado = (texto: string) => {
+    setEditingNote(null);
+    setEditorReadOnly(false);
+    setSharedInitial({ title: "", content: texto, images: [] });
+    setDialogOpen(true);
+    toast({ title: "📋 Nota nova com o texto copiado", description: "Toque no ✓ para guardar." });
+  };
 
   const openEdit = (note: Note) => {
     // Com uma nota aberta no editor, a lista de trás não pode abrir outra nota por cima
@@ -482,6 +495,25 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
         <p className="text-xs font-semibold text-[#BDBDBD]">
           {carregando && notes.length === 0 ? "Carregando notas…" : `${filtered.length} ${filtered.length === 1 ? "nota" : "notas"}`}
         </p>
+        <button
+          onClick={() => {
+            const novo = !clipLigado;
+            setClipLigado(novo);
+            definirClipOfferLigado(novo);
+            toast({
+              title: novo ? "📋 Aviso ligado" : "Aviso desligado",
+              description: novo
+                ? "Quando você copiar um texto fora do app e voltar aqui, eu pergunto se quer criar uma nota."
+                : "Não vou mais perguntar sobre textos copiados.",
+            });
+          }}
+          className="text-xs font-semibold"
+          style={{ color: clipLigado ? "#2D9E7F" : "#BDBDBD", minHeight: 32 }}
+          title="Avisar quando eu copiar um texto fora do app"
+          aria-label="Avisar quando eu copiar um texto fora do app"
+        >
+          📋 Texto copiado: {clipLigado ? "avisar" : "não avisar"}
+        </button>
       </div>
 
       {filtered.length === 0 ? (
@@ -521,6 +553,13 @@ export function NotesView({ notes, carregando, onAdd, onDelete, onUpdate, onSetR
           })()}
         </div>
       )}
+
+      <ClipboardNoteOffer
+        ligado={clipLigado}
+        bloqueado={dialogOpen || !!reminderNote || !!lockNote || !!confirmDeleteId}
+        onCriar={criarNotaDoTextoCopiado}
+        onDesligar={() => { setClipLigado(false); definirClipOfferLigado(false); }}
+      />
 
       <NoteEditor
         open={dialogOpen}
