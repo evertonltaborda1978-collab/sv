@@ -4,6 +4,7 @@ import AdminPanel from "./AdminPanel";
 import PendingLicenseAlert from "@/components/PendingLicenseAlert";
 import { BottomNav } from "@/components/BottomNav";
 import { NotesView } from "@/components/NotesView";
+import { AvisosAoAbrir } from "@/components/ClipboardNoteOffer";
 import { SnoozeAlert } from "@/components/SnoozeAlert";
 import { MonthEventsPopup } from "@/components/MonthEventsPopup";
 import { DeviceLabelModal } from "@/components/local/DeviceLabelModal";
@@ -711,6 +712,9 @@ const Index = () => {
           </div>
         </div>
       </header>
+
+      {/* Avisos ao abrir o app (v6.12): print tirado e texto copiado, em qualquer aba */}
+      <AvisosAoAbrir onAbrirNotas={() => { if (tabRef.current !== "notes") changeTab("notes"); }} />
 
       {/* Content */}
       <main className="max-w-lg mx-auto px-4 pt-2">
