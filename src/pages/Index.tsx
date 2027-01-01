@@ -4,7 +4,7 @@ import AdminPanel from "./AdminPanel";
 import PendingLicenseAlert from "@/components/PendingLicenseAlert";
 import { BottomNav } from "@/components/BottomNav";
 import { NotesView } from "@/components/NotesView";
-import { AvisosAoAbrir } from "@/components/ClipboardNoteOffer";
+import { AvisosAoAbrir, clipOfferLigado, definirClipOfferLigado, printOfferLigado, definirPrintOfferLigado, printSuportado, pedirPermissaoPrint } from "@/components/ClipboardNoteOffer";
 import { SnoozeAlert } from "@/components/SnoozeAlert";
 import { MonthEventsPopup } from "@/components/MonthEventsPopup";
 import { DeviceLabelModal } from "@/components/local/DeviceLabelModal";
@@ -137,6 +137,9 @@ const Index = () => {
   const [showLabelModal, setShowLabelModal] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showBackupMenu, setShowBackupMenu] = useState(false);
+  // Avisos ao abrir o app (v6.13): interruptores no menu dos três pontinhos
+  const [avisoTextoLigado, setAvisoTextoLigado] = useState<boolean>(() => clipOfferLigado());
+  const [avisoPrintLigado, setAvisoPrintLigado] = useState<boolean>(() => printOfferLigado());
   const [notesFontSize, setNotesFontSize] = useState<"sm" | "md" | "lg" | "xl">(
     () => (localStorage.getItem("notes_font_size") as "sm" | "md" | "lg" | "xl") || "md"
   );
@@ -234,6 +237,47 @@ const Index = () => {
     tabHistoryRef.current = [...tabHistoryRef.current, tabRef.current];
     tabRef.current = newTab;
     setTab(newTab);
+  };
+
+  // O aviso também pode ser desligado pela própria janela ("Não avisar mais"): relê ao abrir o menu.
+  useEffect(() => {
+    if (showBackupMenu) {
+      setAvisoTextoLigado(clipOfferLigado());
+      setAvisoPrintLigado(printOfferLigado());
+    }
+  }, [showBackupMenu]);
+
+  const alternarAvisoTexto = () => {
+    const novo = !avisoTextoLigado;
+    setAvisoTextoLigado(novo);
+    definirClipOfferLigado(novo);
+    toast({
+      title: novo ? "📋 Aviso de texto copiado ligado" : "Aviso de texto copiado desligado",
+      description: novo
+        ? "Quando você copiar um texto fora do app e voltar aqui, eu pergunto se quer criar uma nota."
+        : "Não vou mais perguntar sobre textos copiados.",
+    });
+  };
+
+  const alternarAvisoPrint = async () => {
+    if (avisoPrintLigado) {
+      setAvisoPrintLigado(false);
+      definirPrintOfferLigado(false);
+      toast({ title: "Aviso de print desligado", description: "Não vou mais perguntar sobre prints." });
+      return;
+    }
+    const ok = await pedirPermissaoPrint();
+    if (!ok) {
+      toast({
+        title: "Sem permissão de fotos",
+        description: "Para avisar dos prints, permita o acesso a Fotos e vídeos (Permitir tudo) nas configurações do app no Android.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setAvisoPrintLigado(true);
+    definirPrintOfferLigado(true);
+    toast({ title: "📸 Aviso de print ligado", description: "Ao abrir o app depois de tirar um print, eu pergunto se quer salvar numa nota." });
   };
 
   const handleRefresh = async () => {
@@ -667,6 +711,39 @@ const Index = () => {
                           </button>
                         ))}
                       </div>
+                    </div>
+                    <div className="px-3 pt-1 pb-2 border-b" style={{ borderColor: "#EBEBEB" }}>
+                      <p className="text-[10px] font-bold mb-1.5" style={{ color: "#9E9E9E" }}>AVISOS AO ABRIR O APP</p>
+                      {printSuportado() && (
+                        <button
+                          onClick={alternarAvisoPrint}
+                          className="w-full flex items-center justify-between gap-2 py-1.5 text-sm font-medium"
+                          style={{ color: "#1A1A2E", minHeight: 40 }}
+                          aria-pressed={avisoPrintLigado}
+                        >
+                          <span>📸 Print tirado</span>
+                          <span
+                            className="text-xs font-bold px-2 py-0.5 rounded-full"
+                            style={avisoPrintLigado ? { background: "#E1F6EF", color: "#0B6B52" } : { background: "rgba(0,0,0,0.05)", color: "#9E9E9E" }}
+                          >
+                            {avisoPrintLigado ? "Ligado" : "Desligado"}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        onClick={alternarAvisoTexto}
+                        className="w-full flex items-center justify-between gap-2 py-1.5 text-sm font-medium"
+                        style={{ color: "#1A1A2E", minHeight: 40 }}
+                        aria-pressed={avisoTextoLigado}
+                      >
+                        <span>📋 Texto copiado</span>
+                        <span
+                          className="text-xs font-bold px-2 py-0.5 rounded-full"
+                          style={avisoTextoLigado ? { background: "#E1F6EF", color: "#0B6B52" } : { background: "rgba(0,0,0,0.05)", color: "#9E9E9E" }}
+                        >
+                          {avisoTextoLigado ? "Ligado" : "Desligado"}
+                        </span>
+                      </button>
                     </div>
                     <button onClick={handleRefresh} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors" style={{ color: "#1A1A2E" }}>
                       <RefreshCw size={15} className={isRefreshing ? "animate-spin" : ""} /> Atualizar dados
